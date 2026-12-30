@@ -1,5 +1,6 @@
 {
     "name": "TrackpadGestures",
+    "author": "Mario Kozjak",
     "version": "0.2.0",
     "description": "Configurable actions for three-finger trackpad gestures."
 }
