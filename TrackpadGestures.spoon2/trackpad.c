@@ -35,9 +35,9 @@ static TrackpadPoint positions[3], startPositions[3];
 static int fingerCount;
 typedef enum { Idle, Swipe, ClickSwipe, Finished } GestureState;
 static GestureState state;
-static double startedAt;
+static double startedAt, strokeSeconds;
 static bool swallowClick;
-static bool clickStroke;
+static bool suppressStrokeScroll;
 static CFMachPortRef tap;
 
 // Values are set once at startup, before callbacks start.
@@ -50,7 +50,8 @@ static double nowSeconds(void) {
 
 static void beginGesture(GestureState gesture, double now) {
     state = gesture;
-    clickStroke = gesture == ClickSwipe;
+    suppressStrokeScroll = true;
+    strokeSeconds = gesture == ClickSwipe ? clickSwipeSeconds : swipeSeconds;
     startedAt = now;
     memcpy(startIDs, ids, sizeof startIDs);
     memcpy(startPositions, positions, sizeof startPositions);
@@ -82,7 +83,7 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
         return 0;
     }
     if (device != touchDevice || active < 3) state = Idle;
-    if (device != touchDevice || active != 3) clickStroke = false;
+    if (device != touchDevice || active != 3) suppressStrokeScroll = false;
     touchDevice = device;
     lastFrame = now;
     fingerCount = active;
@@ -95,14 +96,14 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
         if (state == Idle && swipeEnabled) beginGesture(Swipe, now);
 
         if (state == Swipe || state == ClickSwipe) {
-            double limit = state == Swipe ? swipeSeconds : clickSwipeSeconds;
-            bool recognized = now - startedAt <= limit;
+            bool recognized = now - startedAt <= strokeSeconds;
             // Keep a timed-out plain swipe eligible for a subsequent physical click.
             for (int i = 0; i < 3; ++i) {
                 int j = 0;
                 while (j < 3 && ids[j] != startIDs[i]) ++j;
                 if (j == 3) {
                     state = Finished;
+                    suppressStrokeScroll = false;
                     recognized = false;
                     break;
                 }
@@ -133,7 +134,7 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
         pthread_mutex_lock(&lock);
         state = Finished;
         swallowClick = false;
-        clickStroke = false;
+        suppressStrokeScroll = false;
         pthread_mutex_unlock(&lock);
         CGEventTapEnable(tap, true);
         return event;
@@ -143,8 +144,8 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
     if (type == kCGEventScrollWheel) {
         double now = nowSeconds();
         // Keep suppressing scroll after recognition while this stroke is still active.
-        bool swallow = clickStroke && now - lastFrame < clickFreshness &&
-                       (state == Finished || now - startedAt <= clickSwipeSeconds);
+        bool swallow = suppressStrokeScroll && now - lastFrame < clickFreshness &&
+                       (state == Finished || now - startedAt <= strokeSeconds);
         pthread_mutex_unlock(&lock);
         return swallow ? NULL : event;
     }
@@ -155,7 +156,10 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
         swallowClick = candidate && clickSwipeEnabled && consumeClick;
         if (candidate) {
             if (clickSwipeEnabled) beginGesture(ClickSwipe, now);
-            else state = Finished;
+            else {
+                state = Finished;
+                suppressStrokeScroll = false;
+            }
         }
     }
     bool swallow = swallowClick;
@@ -208,7 +212,7 @@ int main(int argc, char **argv) {
     CGEventMask mask = CGEventMaskBit(kCGEventLeftMouseDown) |
                        CGEventMaskBit(kCGEventLeftMouseUp) |
                        CGEventMaskBit(kCGEventLeftMouseDragged);
-    if (clickSwipeEnabled && consumeScroll) mask |= CGEventMaskBit(kCGEventScrollWheel);
+    if ((swipeEnabled || clickSwipeEnabled) && consumeScroll) mask |= CGEventMaskBit(kCGEventScrollWheel);
     tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
                            kCGEventTapOptionDefault, mask, onMouseEvent, NULL);
     if (!tap) return fail("Could not create the click event tap. Check Accessibility and Input Monitoring permissions.");
