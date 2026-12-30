@@ -72,7 +72,7 @@ hs.spoons.use("TrackpadGestures", {
 | `closeTabMenuTitle` | `"Close Tab"` | Menu label used by the built-in close action. Set this for a localized menu. |
 | `helperPath` | `trackpad` inside the Spoon | Path to an executable built from this version's source. |
 | `consumeClick` | `true` | Suppress the three-finger click and drag while the click gesture is enabled. Set to `false` to pass them through to the app. |
-| `consumeScroll` | `true` | Suppress scrolling during any enabled three-finger gesture. |
+| `consumeScroll` | `true` | Suppress scrolling during any enabled three-finger gesture, including the remaining phase and momentum events of a suppressed horizontal scroll. |
 | `swipeSeconds` | `0.65` | Time to cross the movement threshold after three contacts land. |
 | `clickSwipeSeconds` | `0.65` | Time to cross the movement threshold after a physical click. |
 | `minimumDistance` | `0.12` | Minimum displacement per finger as a fraction of trackpad width or height. |

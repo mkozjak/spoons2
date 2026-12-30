@@ -38,6 +38,7 @@ static GestureState state;
 static double startedAt, strokeSeconds;
 static bool swallowClick;
 static bool suppressStrokeScroll;
+static bool suppressHorizontalScrollSequence;
 static CFMachPortRef tap;
 
 // Values are set once at startup, before callbacks start.
@@ -143,6 +144,7 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
         state = Finished;
         swallowClick = false;
         suppressStrokeScroll = false;
+        suppressHorizontalScrollSequence = false;
         pthread_mutex_unlock(&lock);
         CGEventTapEnable(tap, true);
         return event;
@@ -154,6 +156,21 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
         // Keep suppressing scroll after recognition while this stroke is still active.
         bool swallow = suppressStrokeScroll && now - lastFrame < clickFreshness &&
                        (state == Finished || now - startedAt <= strokeSeconds);
+        int64_t phase = CGEventGetIntegerValueField(event, kCGScrollWheelEventScrollPhase);
+        int64_t momentum = CGEventGetIntegerValueField(event, kCGScrollWheelEventMomentumPhase);
+        if (!momentum && (phase & (kCGScrollPhaseMayBegin | kCGScrollPhaseBegan))) {
+            suppressHorizontalScrollSequence = false;
+        }
+
+        bool horizontal = CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2) != 0 ||
+                          CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2) != 0;
+        // A swallowed horizontal stroke can still emit phase-end and momentum
+        // events after the fingers lift. Drop those until the next scroll begins.
+        if (swallow && horizontal && phase && !momentum) {
+            suppressHorizontalScrollSequence = true;
+        }
+        if (suppressHorizontalScrollSequence && (phase || momentum)) swallow = true;
+
         pthread_mutex_unlock(&lock);
         return swallow ? NULL : event;
     }
