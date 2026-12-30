@@ -1,16 +1,24 @@
 let detector = null
 
+function selectTab(app, safariTitle, menuTitles) {
+    if (app.bundleID === "com.apple.Safari") {
+        return app.selectMenuItemByPath(["Window", safariTitle])
+    }
+
+    return menuTitles.some(title => app.selectMenuItemByName(title))
+}
+
 const actions = {
     closeTab(app) {
         return app.selectMenuItemByName(spoon.closeTabMenuTitle)
     },
 
     previousTab(app) {
-        return spoon.previousTabMenuTitles.some(title => app.selectMenuItemByName(title))
+        return selectTab(app, "Show Previous Tab", spoon.previousTabMenuTitles)
     },
 
     nextTab(app) {
-        return spoon.nextTabMenuTitles.some(title => app.selectMenuItemByName(title))
+        return selectTab(app, "Show Next Tab", spoon.nextTabMenuTitles)
     },
 
     cycleWindows(app) {

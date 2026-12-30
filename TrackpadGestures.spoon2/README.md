@@ -82,3 +82,8 @@ hs.spoons.use("TrackpadGestures", {
 The helper uses macOS's private MultitouchSupport framework. If the Hammerspoon
 console reports that it could not create the click event tap, check Accessibility
 and Input Monitoring in System Settings.
+
+### Safari tab switching
+
+Safari uses **Window → Show Previous Tab** and **Window → Show Next Tab**
+directly. The configurable menu title lists apply to other apps.
