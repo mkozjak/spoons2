@@ -1,0 +1,211 @@
+#include <ApplicationServices/ApplicationServices.h>
+#include <dlfcn.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+// Contact layout from macOS's private MultitouchSupport framework.
+typedef struct { float x, y; } TrackpadPoint;
+typedef struct { TrackpadPoint position, velocity; } TrackpadVector;
+typedef struct {
+    int frame;
+    double timestamp;
+    int identifier, state, fingerID, handID;
+    TrackpadVector normalized;
+    float size;
+    int reserved;
+    float angle, majorAxis, minorAxis;
+    TrackpadVector absolute;
+    int reserved2[2];
+    float density;
+} TrackpadContact;
+
+typedef void *TrackpadDevice;
+typedef int (*TrackpadFrameCallback)(TrackpadDevice, TrackpadContact *, int, double, int);
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static TrackpadDevice touchDevice;
+static CFTimeInterval lastFrame;
+static int ids[3], startIDs[3];
+static TrackpadPoint positions[3], startPositions[3];
+static int fingerCount;
+typedef enum { Idle, Swipe, ClickSwipe, Finished } GestureState;
+static GestureState state;
+static double startedAt;
+static bool swallowClick;
+static CFMachPortRef tap;
+
+// Values are set once at startup, before callbacks start.
+static bool swipeEnabled, clickSwipeEnabled, consumeClick;
+static double swipeSeconds, clickSwipeSeconds, minimumDistance, verticalRatio, clickFreshness;
+
+static double nowSeconds(void) {
+    return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+}
+
+static void beginGesture(GestureState gesture, double now) {
+    state = gesture;
+    startedAt = now;
+    memcpy(startIDs, ids, sizeof startIDs);
+    memcpy(startPositions, positions, sizeof startPositions);
+}
+
+static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
+                   double timestamp, int frame) {
+    (void)timestamp;
+    (void)frame;
+    int active = 0;
+    int frameIDs[3];
+    TrackpadPoint framePositions[3];
+    for (int i = 0; i < count; ++i) {
+        // State 4 denotes a contact in the touching phase.
+        if (contacts[i].state != 4) continue;
+        if (active == 3) {
+            ++active;
+            break;
+        }
+        frameIDs[active] = contacts[i].identifier;
+        framePositions[active++] = contacts[i].normalized.position;
+    }
+
+    pthread_mutex_lock(&lock);
+    double now = nowSeconds();
+    // Keep an active stroke on one device even if another device reports frames.
+    if (device != touchDevice && (!active || (fingerCount && now - lastFrame < clickFreshness))) {
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
+    if (device != touchDevice || active < 3) state = Idle;
+    touchDevice = device;
+    lastFrame = now;
+    fingerCount = active;
+
+    const char *eventName = NULL;
+    if (active > 3) state = Finished;
+    if (active == 3) {
+        memcpy(ids, frameIDs, sizeof ids);
+        memcpy(positions, framePositions, sizeof positions);
+        if (state == Idle && swipeEnabled) beginGesture(Swipe, now);
+
+        if (state == Swipe || state == ClickSwipe) {
+            double limit = state == Swipe ? swipeSeconds : clickSwipeSeconds;
+            bool recognized = now - startedAt <= limit;
+            // Keep a timed-out plain swipe eligible for a subsequent physical click.
+            for (int i = 0; i < 3; ++i) {
+                int j = 0;
+                while (j < 3 && ids[j] != startIDs[i]) ++j;
+                if (j == 3) {
+                    state = Finished;
+                    recognized = false;
+                    break;
+                }
+                float dx = positions[j].x - startPositions[i].x;
+                float dy = positions[j].y - startPositions[i].y;
+                if (dy < minimumDistance || dy < verticalRatio * fabsf(dx)) recognized = false;
+            }
+            if (recognized) {
+                eventName = state == Swipe ? "swipeUp" : "clickSwipeUp";
+                state = Finished;
+            }
+        }
+    }
+    pthread_mutex_unlock(&lock);
+
+    if (eventName) {
+        puts(eventName);
+        fflush(stdout);
+    }
+    return 0;
+}
+
+static CGEventRef onClick(CGEventTapProxy proxy, CGEventType type,
+                          CGEventRef event, void *context) {
+    (void)proxy;
+    (void)context;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        pthread_mutex_lock(&lock);
+        state = Finished;
+        swallowClick = false;
+        pthread_mutex_unlock(&lock);
+        CGEventTapEnable(tap, true);
+        return event;
+    }
+
+    pthread_mutex_lock(&lock);
+    if (type == kCGEventLeftMouseDown) {
+        double now = nowSeconds();
+        bool candidate = fingerCount == 3 && now - lastFrame < clickFreshness && state != Finished;
+        swallowClick = candidate && clickSwipeEnabled && consumeClick;
+        if (candidate) {
+            if (clickSwipeEnabled) beginGesture(ClickSwipe, now);
+            else state = Finished;
+        }
+    }
+    bool swallow = swallowClick;
+    if (type == kCGEventLeftMouseUp) swallowClick = false;
+    pthread_mutex_unlock(&lock);
+    return swallow ? NULL : event;
+}
+
+static int fail(const char *message) {
+    fprintf(stderr, "%s\n", message);
+    return EXIT_FAILURE;
+}
+
+static double readPositive(const char *arg) {
+    char *end;
+    double value = strtod(arg, &end);
+    return end != arg && *end == '\0' && isfinite(value) && value > 0 ? value : 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 9) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
+    swipeEnabled = strcmp(argv[1], "1") == 0;
+    clickSwipeEnabled = strcmp(argv[2], "1") == 0;
+    consumeClick = strcmp(argv[3], "1") == 0;
+    swipeSeconds = readPositive(argv[4]);
+    clickSwipeSeconds = readPositive(argv[5]);
+    minimumDistance = readPositive(argv[6]);
+    verticalRatio = readPositive(argv[7]);
+    clickFreshness = readPositive(argv[8]);
+    if (!swipeSeconds || !clickSwipeSeconds || !minimumDistance || minimumDistance > 1 ||
+        !verticalRatio || !clickFreshness) return fail("Invalid gesture thresholds.");
+
+    void *framework = dlopen(
+        "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport",
+        RTLD_NOW | RTLD_LOCAL);
+    if (!framework) return fail("Could not load MultitouchSupport.");
+
+    CFArrayRef (*createDevices)(void) = dlsym(framework, "MTDeviceCreateList");
+    void (*registerCallback)(TrackpadDevice, TrackpadFrameCallback) =
+        dlsym(framework, "MTRegisterContactFrameCallback");
+    void (*startDevice)(TrackpadDevice, int) = dlsym(framework, "MTDeviceStart");
+    if (!createDevices || !registerCallback || !startDevice) {
+        return fail("MultitouchSupport entry points are unavailable.");
+    }
+
+    CFArrayRef devices = createDevices();
+    if (!devices || CFArrayGetCount(devices) == 0) return fail("No multitouch devices found.");
+
+    CGEventMask mask = CGEventMaskBit(kCGEventLeftMouseDown) |
+                       CGEventMaskBit(kCGEventLeftMouseUp) |
+                       CGEventMaskBit(kCGEventLeftMouseDragged);
+    tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
+                           kCGEventTapOptionDefault, mask, onClick, NULL);
+    if (!tap) return fail("Could not create the click event tap. Check Accessibility and Input Monitoring permissions.");
+
+    CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopCommonModes);
+    for (CFIndex i = 0; i < CFArrayGetCount(devices); ++i) {
+        TrackpadDevice device = (TrackpadDevice)CFArrayGetValueAtIndex(devices, i);
+        registerCallback(device, onFrame);
+        startDevice(device, 0);
+    }
+    CGEventTapEnable(tap, true);
+    CFRunLoopRun();
+    return EXIT_SUCCESS;
+}
