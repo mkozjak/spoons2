@@ -9,6 +9,7 @@ declare const spoon: {
     }
     closeTabMenuTitle: string
     consumeClick: boolean
+    consumeScroll: boolean
     swipeSeconds: number
     clickSwipeSeconds: number
     minimumDistance: number

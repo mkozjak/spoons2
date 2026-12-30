@@ -26,6 +26,7 @@ const spoon = {
     },
     closeTabMenuTitle: "Close Tab",
     consumeClick: true,
+    consumeScroll: true,
     swipeSeconds: 0.65,
     clickSwipeSeconds: 0.65,
     minimumDistance: 0.12,
@@ -58,7 +59,8 @@ const spoon = {
             spoon.clickSwipeSeconds,
             spoon.minimumDistance,
             spoon.verticalRatio,
-            spoon.clickFreshness
+            spoon.clickFreshness,
+            Number(spoon.consumeScroll)
         ].map(String)
 
         let pending = ""

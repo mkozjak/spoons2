@@ -37,10 +37,11 @@ typedef enum { Idle, Swipe, ClickSwipe, Finished } GestureState;
 static GestureState state;
 static double startedAt;
 static bool swallowClick;
+static bool clickStroke;
 static CFMachPortRef tap;
 
 // Values are set once at startup, before callbacks start.
-static bool swipeEnabled, clickSwipeEnabled, consumeClick;
+static bool swipeEnabled, clickSwipeEnabled, consumeClick, consumeScroll;
 static double swipeSeconds, clickSwipeSeconds, minimumDistance, verticalRatio, clickFreshness;
 
 static double nowSeconds(void) {
@@ -49,6 +50,7 @@ static double nowSeconds(void) {
 
 static void beginGesture(GestureState gesture, double now) {
     state = gesture;
+    clickStroke = gesture == ClickSwipe;
     startedAt = now;
     memcpy(startIDs, ids, sizeof startIDs);
     memcpy(startPositions, positions, sizeof startPositions);
@@ -80,6 +82,7 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
         return 0;
     }
     if (device != touchDevice || active < 3) state = Idle;
+    if (device != touchDevice || active != 3) clickStroke = false;
     touchDevice = device;
     lastFrame = now;
     fingerCount = active;
@@ -122,7 +125,7 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
     return 0;
 }
 
-static CGEventRef onClick(CGEventTapProxy proxy, CGEventType type,
+static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
                           CGEventRef event, void *context) {
     (void)proxy;
     (void)context;
@@ -130,12 +133,22 @@ static CGEventRef onClick(CGEventTapProxy proxy, CGEventType type,
         pthread_mutex_lock(&lock);
         state = Finished;
         swallowClick = false;
+        clickStroke = false;
         pthread_mutex_unlock(&lock);
         CGEventTapEnable(tap, true);
         return event;
     }
 
     pthread_mutex_lock(&lock);
+    if (type == kCGEventScrollWheel) {
+        double now = nowSeconds();
+        // Keep suppressing scroll after recognition while this stroke is still active.
+        bool swallow = clickStroke && now - lastFrame < clickFreshness &&
+                       (state == Finished || now - startedAt <= clickSwipeSeconds);
+        pthread_mutex_unlock(&lock);
+        return swallow ? NULL : event;
+    }
+
     if (type == kCGEventLeftMouseDown) {
         double now = nowSeconds();
         bool candidate = fingerCount == 3 && now - lastFrame < clickFreshness && state != Finished;
@@ -163,7 +176,7 @@ static double readPositive(const char *arg) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 9) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
+    if (argc != 10) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
     swipeEnabled = strcmp(argv[1], "1") == 0;
     clickSwipeEnabled = strcmp(argv[2], "1") == 0;
     consumeClick = strcmp(argv[3], "1") == 0;
@@ -172,6 +185,7 @@ int main(int argc, char **argv) {
     minimumDistance = readPositive(argv[6]);
     verticalRatio = readPositive(argv[7]);
     clickFreshness = readPositive(argv[8]);
+    consumeScroll = strcmp(argv[9], "1") == 0;
     if (!swipeSeconds || !clickSwipeSeconds || !minimumDistance || minimumDistance > 1 ||
         !verticalRatio || !clickFreshness) return fail("Invalid gesture thresholds.");
 
@@ -194,8 +208,9 @@ int main(int argc, char **argv) {
     CGEventMask mask = CGEventMaskBit(kCGEventLeftMouseDown) |
                        CGEventMaskBit(kCGEventLeftMouseUp) |
                        CGEventMaskBit(kCGEventLeftMouseDragged);
+    if (clickSwipeEnabled && consumeScroll) mask |= CGEventMaskBit(kCGEventScrollWheel);
     tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
-                           kCGEventTapOptionDefault, mask, onClick, NULL);
+                           kCGEventTapOptionDefault, mask, onMouseEvent, NULL);
     if (!tap) return fail("Could not create the click event tap. Check Accessibility and Input Monitoring permissions.");
 
     CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
