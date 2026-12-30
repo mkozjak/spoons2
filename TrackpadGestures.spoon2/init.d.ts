@@ -1,13 +1,17 @@
 type Action = (app: HSApplication) => void
-type GestureBinding = "closeTab" | "cycleWindows" | Action | false | null
+type GestureBinding = "closeTab" | "cycleWindows" | "previousTab" | "nextTab" | Action | false | null
 
 declare const spoon: {
     helperPath: string
     gestures: {
         clickSwipeUp?: GestureBinding
         swipeUp?: GestureBinding
+        swipeLeft?: GestureBinding
+        swipeRight?: GestureBinding
     }
     closeTabMenuTitle: string
+    previousTabMenuTitles: string[]
+    nextTabMenuTitles: string[]
     consumeClick: boolean
     consumeScroll: boolean
     swipeSeconds: number
@@ -17,6 +21,8 @@ declare const spoon: {
     clickFreshness: number
     actions: {
         closeTab(app: HSApplication): boolean
+        previousTab(app: HSApplication): boolean
+        nextTab(app: HSApplication): boolean
         cycleWindows(app: HSApplication): boolean
     }
     start(): void

@@ -41,7 +41,8 @@ static bool suppressStrokeScroll;
 static CFMachPortRef tap;
 
 // Values are set once at startup, before callbacks start.
-static bool swipeEnabled, clickSwipeEnabled, consumeClick, consumeScroll;
+static bool swipeEnabled, swipeUpEnabled, swipeLeftEnabled, swipeRightEnabled;
+static bool clickSwipeEnabled, consumeClick, consumeScroll;
 static double swipeSeconds, clickSwipeSeconds, minimumDistance, verticalRatio, clickFreshness;
 
 static double nowSeconds(void) {
@@ -96,7 +97,10 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
         if (state == Idle && swipeEnabled) beginGesture(Swipe, now);
 
         if (state == Swipe || state == ClickSwipe) {
-            bool recognized = now - startedAt <= strokeSeconds;
+            bool inTime = now - startedAt <= strokeSeconds;
+            bool up = inTime && (state == ClickSwipe || swipeUpEnabled);
+            bool left = inTime && state == Swipe && swipeLeftEnabled;
+            bool right = inTime && state == Swipe && swipeRightEnabled;
             // Keep a timed-out plain swipe eligible for a subsequent physical click.
             for (int i = 0; i < 3; ++i) {
                 int j = 0;
@@ -104,17 +108,21 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
                 if (j == 3) {
                     state = Finished;
                     suppressStrokeScroll = false;
-                    recognized = false;
+                    up = left = right = false;
                     break;
                 }
                 float dx = positions[j].x - startPositions[i].x;
                 float dy = positions[j].y - startPositions[i].y;
-                if (dy < minimumDistance || dy < verticalRatio * fabsf(dx)) recognized = false;
+                double verticalThreshold = fmax(minimumDistance, verticalRatio * fabsf(dx));
+                double horizontalThreshold = fmax(minimumDistance, verticalRatio * fabsf(dy));
+                up = up && dy >= verticalThreshold;
+                left = left && -dx >= horizontalThreshold;
+                right = right && dx >= horizontalThreshold;
             }
-            if (recognized) {
-                eventName = state == Swipe ? "swipeUp" : "clickSwipeUp";
-                state = Finished;
-            }
+            if (up) eventName = state == Swipe ? "swipeUp" : "clickSwipeUp";
+            else if (left) eventName = "swipeLeft";
+            else if (right) eventName = "swipeRight";
+            if (eventName) state = Finished;
         }
     }
     pthread_mutex_unlock(&lock);
@@ -180,8 +188,8 @@ static double readPositive(const char *arg) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 10) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
-    swipeEnabled = strcmp(argv[1], "1") == 0;
+    if (argc != 12) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
+    swipeUpEnabled = strcmp(argv[1], "1") == 0;
     clickSwipeEnabled = strcmp(argv[2], "1") == 0;
     consumeClick = strcmp(argv[3], "1") == 0;
     swipeSeconds = readPositive(argv[4]);
@@ -190,6 +198,9 @@ int main(int argc, char **argv) {
     verticalRatio = readPositive(argv[7]);
     clickFreshness = readPositive(argv[8]);
     consumeScroll = strcmp(argv[9], "1") == 0;
+    swipeLeftEnabled = strcmp(argv[10], "1") == 0;
+    swipeRightEnabled = strcmp(argv[11], "1") == 0;
+    swipeEnabled = swipeUpEnabled || swipeLeftEnabled || swipeRightEnabled;
     if (!swipeSeconds || !clickSwipeSeconds || !minimumDistance || minimumDistance > 1 ||
         !verticalRatio || !clickFreshness) return fail("Invalid gesture thresholds.");
 

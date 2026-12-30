@@ -2,6 +2,8 @@
 
 | Gesture | Default action |
 | --- | --- |
+| Three-finger swipe right | Show the previous tab. |
+| Three-finger swipe left | Show the next tab. |
 | Three-finger swipe up | Cycle through the frontmost app's visible, standard, non-minimized windows. The cycle follows window ID order and wraps at the end. |
 | Three-finger click and swipe up | Invoke the frontmost app's enabled **Close Tab** menu item. You can release the click before swiping while keeping all three fingers on the trackpad. |
 
@@ -46,6 +48,8 @@ hs.spoons.use("TrackpadGestures", {
     config: {
         gestures: {
             clickSwipeUp: "closeTab",
+            swipeRight: "previousTab",
+            swipeLeft: "nextTab",
             swipeUp: app => {
                 if (app.bundleID !== "com.apple.finder") {
                     hs.spoons.TrackpadGestures.actions.cycleWindows(app)
@@ -62,14 +66,17 @@ hs.spoons.use("TrackpadGestures", {
 | --- | --- | --- |
 | `gestures.clickSwipeUp` | `"closeTab"` | Action triggered by the click and swipe. |
 | `gestures.swipeUp` | `"cycleWindows"` | Action triggered by the plain swipe. |
+| `gestures.swipeRight` | `"previousTab"` | Action triggered by the right swipe. |
+| `gestures.swipeLeft` | `"nextTab"` | Action triggered by the left swipe. |
+| `previousTabMenuTitles`, `nextTabMenuTitles` | Common English tab menu titles | Menu labels tried in order. Override these lists for other apps or languages, or supply a custom action for apps without a tab menu command. |
 | `closeTabMenuTitle` | `"Close Tab"` | Menu label used by the built-in close action. Set this for a localized menu. |
 | `helperPath` | `trackpad` inside the Spoon | Path to an executable built from this version's source. |
 | `consumeClick` | `true` | Suppress the three-finger click and drag while the click gesture is enabled. Set to `false` to pass them through to the app. |
-| `consumeScroll` | `true` | Suppress scrolling during either enabled three-finger gesture. |
+| `consumeScroll` | `true` | Suppress scrolling during any enabled three-finger gesture. |
 | `swipeSeconds` | `0.65` | Time to cross the movement threshold after three contacts land. |
 | `clickSwipeSeconds` | `0.65` | Time to cross the movement threshold after a physical click. |
-| `minimumDistance` | `0.12` | Minimum upward displacement per finger as a fraction of trackpad height. |
-| `verticalRatio` | `1.5` | Minimum ratio of vertical to horizontal displacement per finger. |
+| `minimumDistance` | `0.12` | Minimum displacement per finger as a fraction of trackpad width or height. |
+| `verticalRatio` | `1.5` | Minimum ratio of movement along the swipe axis to sideways drift per finger. The name is retained for existing configs. |
 | `clickFreshness` | `0.10` | Maximum age in seconds of the contact frame at the click. |
 
 The helper uses macOS's private MultitouchSupport framework. If the Hammerspoon

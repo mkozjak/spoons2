@@ -5,6 +5,14 @@ const actions = {
         return app.selectMenuItemByName(spoon.closeTabMenuTitle)
     },
 
+    previousTab(app) {
+        return spoon.previousTabMenuTitles.some(title => app.selectMenuItemByName(title))
+    },
+
+    nextTab(app) {
+        return spoon.nextTabMenuTitles.some(title => app.selectMenuItemByName(title))
+    },
+
     cycleWindows(app) {
         const windows = app.visibleWindows
             .filter(win => win.isStandard && !win.isMinimized)
@@ -22,9 +30,13 @@ const spoon = {
 
     gestures: {
         clickSwipeUp: "closeTab",
-        swipeUp: "cycleWindows"
+        swipeUp: "cycleWindows",
+        swipeRight: "previousTab",
+        swipeLeft: "nextTab"
     },
     closeTabMenuTitle: "Close Tab",
+    previousTabMenuTitles: ["Show Previous Tab", "Select Previous Tab", "Previous Tab", "Go to Previous Tab"],
+    nextTabMenuTitles: ["Show Next Tab", "Select Next Tab", "Next Tab", "Go to Next Tab"],
     consumeClick: true,
     consumeScroll: true,
     swipeSeconds: 0.65,
@@ -38,7 +50,7 @@ const spoon = {
         if (detector) return
 
         const bindings = new Map()
-        for (const gesture of ["swipeUp", "clickSwipeUp"]) {
+        for (const gesture of ["swipeUp", "clickSwipeUp", "swipeLeft", "swipeRight"]) {
             const binding = spoon.gestures[gesture]
             if (binding === false || binding == null) continue
             const action = typeof binding === "string" && Object.hasOwn(actions, binding)
@@ -60,7 +72,9 @@ const spoon = {
             spoon.minimumDistance,
             spoon.verticalRatio,
             spoon.clickFreshness,
-            Number(spoon.consumeScroll)
+            Number(spoon.consumeScroll),
+            Number(bindings.has("swipeLeft")),
+            Number(bindings.has("swipeRight"))
         ].map(String)
 
         let pending = ""
