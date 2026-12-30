@@ -14,6 +14,7 @@ declare const spoon: {
     nextTabMenuTitles: string[]
     consumeClick: boolean
     consumeScroll: boolean
+    commandScroll: boolean
     swipeSeconds: number
     clickSwipeSeconds: number
     minimumDistance: number

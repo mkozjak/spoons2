@@ -1,4 +1,5 @@
 #include <ApplicationServices/ApplicationServices.h>
+#include <Carbon/Carbon.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <pthread.h>
@@ -33,12 +34,13 @@ static CFTimeInterval lastFrame;
 static int ids[3], startIDs[3];
 static TrackpadPoint positions[3], startPositions[3];
 static int fingerCount;
-typedef enum { Idle, Swipe, ClickSwipe, Finished } GestureState;
+typedef enum { Idle, Swipe, ClickSwipe, CommandSwipe, Finished } GestureState;
 static GestureState state;
 static double startedAt, strokeSeconds;
 static bool swallowClick;
 static bool suppressStrokeScroll;
-static bool suppressHorizontalScrollSequence;
+static bool suppressScrollSequence;
+static bool commandScrollEnabled;
 static CFMachPortRef tap;
 
 // Values are set once at startup, before callbacks start.
@@ -57,6 +59,19 @@ static void beginGesture(GestureState gesture, double now) {
     startedAt = now;
     memcpy(startIDs, ids, sizeof startIDs);
     memcpy(startPositions, positions, sizeof startPositions);
+}
+
+static void postCommandArrow(CGKeyCode key) {
+    CGEventRef down = CGEventCreateKeyboardEvent(NULL, key, true);
+    CGEventRef up = CGEventCreateKeyboardEvent(NULL, key, false);
+    if (down && up) {
+        CGEventSetFlags(down, kCGEventFlagMaskCommand);
+        CGEventSetFlags(up, kCGEventFlagMaskCommand);
+        CGEventPost(kCGSessionEventTap, down);
+        CGEventPost(kCGSessionEventTap, up);
+    }
+    if (down) CFRelease(down);
+    if (up) CFRelease(up);
 }
 
 static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
@@ -84,50 +99,68 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
         pthread_mutex_unlock(&lock);
         return 0;
     }
-    if (device != touchDevice || active < 3) state = Idle;
-    if (device != touchDevice || active != 3) suppressStrokeScroll = false;
+    if (device != touchDevice || active != fingerCount) {
+        state = device == touchDevice && (active == 2 || active == 3) && active < fingerCount ? Finished : Idle;
+        suppressStrokeScroll = false;
+    }
     touchDevice = device;
     lastFrame = now;
     fingerCount = active;
 
     const char *eventName = NULL;
     if (active > 3) state = Finished;
-    if (active == 3) {
-        memcpy(ids, frameIDs, sizeof ids);
-        memcpy(positions, framePositions, sizeof positions);
-        if (state == Idle && swipeEnabled) beginGesture(Swipe, now);
-
-        if (state == Swipe || state == ClickSwipe) {
-            bool inTime = now - startedAt <= strokeSeconds;
-            bool up = inTime && (state == ClickSwipe || swipeUpEnabled);
-            bool left = inTime && state == Swipe && swipeLeftEnabled;
-            bool right = inTime && state == Swipe && swipeRightEnabled;
-            // Keep a timed-out plain swipe eligible for a subsequent physical click.
-            for (int i = 0; i < 3; ++i) {
-                int j = 0;
-                while (j < 3 && ids[j] != startIDs[i]) ++j;
-                if (j == 3) {
-                    state = Finished;
-                    suppressStrokeScroll = false;
-                    up = left = right = false;
-                    break;
-                }
-                float dx = positions[j].x - startPositions[i].x;
-                float dy = positions[j].y - startPositions[i].y;
-                double verticalThreshold = fmax(minimumDistance, verticalRatio * fabsf(dx));
-                double horizontalThreshold = fmax(minimumDistance, verticalRatio * fabsf(dy));
-                up = up && dy >= verticalThreshold;
-                left = left && -dx >= horizontalThreshold;
-                right = right && dx >= horizontalThreshold;
-            }
-            if (up) eventName = state == Swipe ? "swipeUp" : "clickSwipeUp";
-            else if (left) eventName = "swipeLeft";
-            else if (right) eventName = "swipeRight";
-            if (eventName) state = Finished;
+    CGKeyCode arrow = 0;
+    if (active == 2 || active == 3) {
+        memcpy(ids, frameIDs, active * sizeof ids[0]);
+        memcpy(positions, framePositions, active * sizeof positions[0]);
+    }
+    if (active == 2 && commandScrollEnabled && state != Finished) {
+        CGEventFlags modifiers = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+        CGEventFlags shortcutModifiers = kCGEventFlagMaskCommand | kCGEventFlagMaskShift |
+                                         kCGEventFlagMaskControl | kCGEventFlagMaskAlternate;
+        if ((modifiers & shortcutModifiers) != kCGEventFlagMaskCommand) {
+            state = Idle;
+            suppressStrokeScroll = false;
+        } else if (state == Idle) {
+            beginGesture(CommandSwipe, now);
         }
+    }
+    if (active == 3 && state == Idle && swipeEnabled) beginGesture(Swipe, now);
+    if (state == Swipe || state == ClickSwipe || state == CommandSwipe) {
+        bool inTime = now - startedAt <= strokeSeconds;
+        bool command = state == CommandSwipe;
+        bool up = inTime && (command || state == ClickSwipe || swipeUpEnabled);
+        bool down = inTime && command;
+        bool left = inTime && state == Swipe && swipeLeftEnabled;
+        bool right = inTime && state == Swipe && swipeRightEnabled;
+        // Keep a timed-out plain swipe eligible for a subsequent physical click.
+        for (int i = 0; i < active; ++i) {
+            int j = 0;
+            while (j < active && ids[j] != startIDs[i]) ++j;
+            if (j == active) {
+                state = Finished;
+                suppressStrokeScroll = false;
+                up = down = left = right = false;
+                break;
+            }
+            float dx = positions[j].x - startPositions[i].x;
+            float dy = positions[j].y - startPositions[i].y;
+            double verticalThreshold = fmax(minimumDistance, verticalRatio * fabsf(dx));
+            double horizontalThreshold = fmax(minimumDistance, verticalRatio * fabsf(dy));
+            up = up && dy >= verticalThreshold;
+            down = down && -dy >= verticalThreshold;
+            left = left && -dx >= horizontalThreshold;
+            right = right && dx >= horizontalThreshold;
+        }
+        if (command && (up || down)) arrow = up ? kVK_DownArrow : kVK_UpArrow;
+        else if (up) eventName = state == Swipe ? "swipeUp" : "clickSwipeUp";
+        else if (left) eventName = "swipeLeft";
+        else if (right) eventName = "swipeRight";
+        if (eventName || arrow) state = Finished;
     }
     pthread_mutex_unlock(&lock);
 
+    if (arrow) postCommandArrow(arrow);
     if (eventName) {
         puts(eventName);
         fflush(stdout);
@@ -144,7 +177,7 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
         state = Finished;
         swallowClick = false;
         suppressStrokeScroll = false;
-        suppressHorizontalScrollSequence = false;
+        suppressScrollSequence = false;
         pthread_mutex_unlock(&lock);
         CGEventTapEnable(tap, true);
         return event;
@@ -154,22 +187,23 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
     if (type == kCGEventScrollWheel) {
         double now = nowSeconds();
         // Keep suppressing scroll after recognition while this stroke is still active.
-        bool swallow = suppressStrokeScroll && now - lastFrame < clickFreshness &&
+        bool commandStroke = fingerCount == 2;
+        bool swallow = (commandStroke || consumeScroll) && suppressStrokeScroll && now - lastFrame < clickFreshness &&
                        (state == Finished || now - startedAt <= strokeSeconds);
         int64_t phase = CGEventGetIntegerValueField(event, kCGScrollWheelEventScrollPhase);
         int64_t momentum = CGEventGetIntegerValueField(event, kCGScrollWheelEventMomentumPhase);
         if (!momentum && (phase & (kCGScrollPhaseMayBegin | kCGScrollPhaseBegan))) {
-            suppressHorizontalScrollSequence = false;
+            suppressScrollSequence = false;
         }
 
         bool horizontal = CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2) != 0 ||
                           CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2) != 0;
-        // A swallowed horizontal stroke can still emit phase-end and momentum
+        // A swallowed horizontal or Command stroke can still emit phase-end and momentum
         // events after the fingers lift. Drop those until the next scroll begins.
-        if (swallow && horizontal && phase && !momentum) {
-            suppressHorizontalScrollSequence = true;
+        if (swallow && (horizontal || commandStroke) && phase && !momentum) {
+            suppressScrollSequence = true;
         }
-        if (suppressHorizontalScrollSequence && (phase || momentum)) swallow = true;
+        if (suppressScrollSequence && (phase || momentum)) swallow = true;
 
         pthread_mutex_unlock(&lock);
         return swallow ? NULL : event;
@@ -205,7 +239,7 @@ static double readPositive(const char *arg) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 12) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
+    if (argc != 13) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
     swipeUpEnabled = strcmp(argv[1], "1") == 0;
     clickSwipeEnabled = strcmp(argv[2], "1") == 0;
     consumeClick = strcmp(argv[3], "1") == 0;
@@ -217,6 +251,7 @@ int main(int argc, char **argv) {
     consumeScroll = strcmp(argv[9], "1") == 0;
     swipeLeftEnabled = strcmp(argv[10], "1") == 0;
     swipeRightEnabled = strcmp(argv[11], "1") == 0;
+    commandScrollEnabled = strcmp(argv[12], "1") == 0;
     swipeEnabled = swipeUpEnabled || swipeLeftEnabled || swipeRightEnabled;
     if (!swipeSeconds || !clickSwipeSeconds || !minimumDistance || minimumDistance > 1 ||
         !verticalRatio || !clickFreshness) return fail("Invalid gesture thresholds.");
@@ -240,7 +275,9 @@ int main(int argc, char **argv) {
     CGEventMask mask = CGEventMaskBit(kCGEventLeftMouseDown) |
                        CGEventMaskBit(kCGEventLeftMouseUp) |
                        CGEventMaskBit(kCGEventLeftMouseDragged);
-    if ((swipeEnabled || clickSwipeEnabled) && consumeScroll) mask |= CGEventMaskBit(kCGEventScrollWheel);
+    if (commandScrollEnabled || ((swipeEnabled || clickSwipeEnabled) && consumeScroll)) {
+        mask |= CGEventMaskBit(kCGEventScrollWheel);
+    }
     tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
                            kCGEventTapOptionDefault, mask, onMouseEvent, NULL);
     if (!tap) return fail("Could not create the click event tap. Check Accessibility and Input Monitoring permissions.");

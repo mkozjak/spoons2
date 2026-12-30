@@ -47,6 +47,7 @@ const spoon = {
     nextTabMenuTitles: ["Show Next Tab", "Select Next Tab", "Next Tab", "Go to Next Tab"],
     consumeClick: true,
     consumeScroll: true,
+    commandScroll: true,
     swipeSeconds: 0.65,
     clickSwipeSeconds: 0.65,
     minimumDistance: 0.12,
@@ -69,7 +70,7 @@ const spoon = {
             }
             bindings.set(gesture, action)
         }
-        if (!bindings.size) return
+        if (!bindings.size && !spoon.commandScroll) return
 
         const args = [
             Number(bindings.has("swipeUp")),
@@ -82,7 +83,8 @@ const spoon = {
             spoon.clickFreshness,
             Number(spoon.consumeScroll),
             Number(bindings.has("swipeLeft")),
-            Number(bindings.has("swipeRight"))
+            Number(bindings.has("swipeRight")),
+            Number(spoon.commandScroll)
         ].map(String)
 
         let pending = ""

@@ -2,6 +2,8 @@
 
 | Gesture | Default action |
 | --- | --- |
+| Command + two-finger swipe up | Send ⌘↓ to jump to the bottom in apps that support it. |
+| Command + two-finger swipe down | Send ⌘↑ to jump to the top in apps that support it. |
 | Three-finger swipe right | Show the previous tab. |
 | Three-finger swipe left | Show the next tab. |
 | Three-finger swipe up | Cycle through the frontmost app's visible, standard, non-minimized windows. The cycle follows window ID order and wraps at the end. |
@@ -72,8 +74,9 @@ hs.spoons.use("TrackpadGestures", {
 | `closeTabMenuTitle` | `"Close Tab"` | Menu label used by the built-in close action. Set this for a localized menu. |
 | `helperPath` | `trackpad` inside the Spoon | Path to an executable built from this version's source. |
 | `consumeClick` | `true` | Suppress the three-finger click and drag while the click gesture is enabled. Set to `false` to pass them through to the app. |
+| `commandScroll` | `true` | Enable Command + two-finger swipes. |
 | `consumeScroll` | `true` | Suppress scrolling during any enabled three-finger gesture, including the remaining phase and momentum events of a suppressed horizontal scroll. |
-| `swipeSeconds` | `0.65` | Time to cross the movement threshold after three contacts land. |
+| `swipeSeconds` | `0.65` | Time to cross the movement threshold after a swipe begins. |
 | `clickSwipeSeconds` | `0.65` | Time to cross the movement threshold after a physical click. |
 | `minimumDistance` | `0.12` | Minimum displacement per finger as a fraction of trackpad width or height. |
 | `verticalRatio` | `1.5` | Minimum ratio of movement along the swipe axis to sideways drift per finger. The name is retained for existing configs. |
