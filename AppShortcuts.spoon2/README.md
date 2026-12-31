@@ -17,6 +17,12 @@ Other apps receive the keys as usual.
 
 ## Setup
 
+Build the arrow remapper on your Mac from the repository root:
+
+```sh
+make -C AppShortcuts.spoon2
+```
+
 Add this to your Hammerspoon 2 `init.js` and reload the config:
 
 ```js
@@ -31,3 +37,5 @@ if macOS prompts for them. The Spoon uses Terminal's accessibility tab frames
 and sends a short mouse drag to Terminal. Open a window with several tabs and
 a visible tab bar to try it. If the keys do nothing, check the Hammerspoon
 console for event tap errors or whether Terminal has Secure Keyboard Entry enabled.
+If the physical arrows work in your SSH/tmux pane, try the Option shortcuts
+in the same pane after building the helper and reloading Hammerspoon.

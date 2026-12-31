@@ -1,6 +1,6 @@
 const terminalID = "com.apple.Terminal"
 const heldKeys = new Set()
-const heldArrows = new Map()
+let arrowRemapper = null
 let watcher = null
 let dragging = false
 
@@ -64,36 +64,15 @@ const spoon = {
         if (watcher) return
         const { keyDown, keyUp } = hs.eventtap.eventTypes
         const keys = hs.keycodes.map
-        const arrows = new Map([
-            [keys.h, keys.left],
-            [keys.j, keys.down],
-            [keys.k, keys.up],
-            [keys.l, keys.right]
-        ])
         watcher = hs.eventtap.addWatcher([keyDown, keyUp], event => {
             const code = event.keyCode
-            const flags = event.flags
-            let arrow = heldArrows.get(code)
-            if (event.code === keyUp) {
-                heldArrows.delete(code)
-                if (heldKeys.delete(code)) return hs.eventtap.consume
-            } else if (arrow === undefined && !heldKeys.has(code) &&
-                flags.includes("alt") &&
-                !["cmd", "shift", "ctrl", "fn"].some(modifier => flags.includes(modifier))) {
-                arrow = arrows.get(code)
-                if (arrow !== undefined) heldArrows.set(code, arrow)
-            }
-            if (arrow !== undefined) {
-                event.keyCode = arrow
-                event.flags = flags.filter(modifier => modifier !== "alt")
-                return hs.eventtap.emit
-            }
-            if (event.code === keyUp) return hs.eventtap.emit
+            if (event.code === keyUp) return !heldKeys.delete(code)
             if (heldKeys.has(code)) return hs.eventtap.consume
 
             const direction = code === keys.h ? -1 : code === keys.l ? 1 : 0
             if (!direction) return hs.eventtap.emit
 
+            const flags = event.flags
             if (!flags.includes("cmd") || !flags.includes("shift") ||
                 ["alt", "ctrl", "fn"].some(modifier => flags.includes(modifier))) {
                 return hs.eventtap.emit
@@ -114,14 +93,34 @@ const spoon = {
             spoon.stop()
             throw new Error("Could not start the keyboard shortcut event tap")
         }
+
+        const task = hs.task.create(__dirname + "/arrow-remap", [], (code, reason, error) => {
+            if (arrowRemapper !== task) return
+
+            arrowRemapper = null
+            console.error(`[AppShortcuts] Arrow remapper exited (${reason}, ${code}) ${error ?? ""}`)
+        })
+        if (!task) {
+            console.error("[AppShortcuts] Could not launch arrow-remap. Run make in AppShortcuts.spoon2.")
+            return
+        }
+        arrowRemapper = task
+        task.start()
     },
 
     stop() {
+        const task = arrowRemapper
+        arrowRemapper = null
+        task?.terminate()
+
         if (!watcher) return
         hs.eventtap.removeWatcher(watcher)
         watcher = null
         heldKeys.clear()
-        heldArrows.clear()
+    },
+
+    shutdown() {
+        spoon.stop()
     }
 }
 
