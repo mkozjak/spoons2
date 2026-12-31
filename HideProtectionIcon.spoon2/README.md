@@ -1,4 +1,4 @@
-# Protectionless
+# HideProtectionIcon
 
 Hide the macOS 27.3+ System & App Protection Override menu bar icon in
 Hammerspoon 2, combining the techniques from
@@ -15,8 +15,8 @@ and [stuible/disbar](https://github.com/stuible/disbar):
 Add this to your Hammerspoon 2 `init.js` and reload the config:
 
 ```js
-hs.spoons.use("Protectionless", {
-    path: "/absolute/path/to/Protectionless.spoon2",
+hs.spoons.use("HideProtectionIcon", {
+    path: "/absolute/path/to/HideProtectionIcon.spoon2",
     start: true
 }).catch(error => console.error(error.message))
 ```

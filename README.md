@@ -8,7 +8,7 @@ Small add-ons that make everyday Mac actions quicker.
 | --- | --- |
 | [TrackpadGestures](TrackpadGestures.spoon2/README.md) | Switch tabs, cycle windows, and close tabs with customizable three-finger trackpad gestures. |
 | [AppShortcuts](AppShortcuts.spoon2/README.md) | App-specific keyboard shortcuts, including tab reordering in Terminal. |
-| [Protectionless](Protectionless.spoon2/README.md) | Hide the macOS System & App Protection Override menu bar icon. |
+| [HideProtectionIcon](HideProtectionIcon.spoon2/README.md) | Hide the macOS System & App Protection Override menu bar icon. |
 
 Each Spoon lives in a top-level `<Name>.spoon2` directory. Open its README for setup and configuration.
 

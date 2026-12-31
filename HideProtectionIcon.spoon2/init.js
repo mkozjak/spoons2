@@ -1,4 +1,4 @@
-// Protectionless — hide the macOS 27.3+ System & App Protection Override
+// HideProtectionIcon — hide the macOS 27.3+ System & App Protection Override
 // menu bar icon, as a Hammerspoon 2 Spoon.
 //
 // Combines the two preference-based techniques from the upstream projects
@@ -30,10 +30,10 @@ const CONTROL_CENTER_DOMAIN_PATH = "group.com.apple.controlcenter"
 
 // Backups live in Hammerspoon's own user-defaults suite, never in the
 // stores being edited, so a restore puts back exactly what was there.
-const BACKUP_VISIBLE = "Protectionless.visible"
-const BACKUP_ITEM = "Protectionless.trackedItem" // {existed, pairs}
-const BACKUP_ACTIVITIES = "Protectionless.hiddenActivities" // string[]
-const BACKUP_APPLIED = "Protectionless.applied"
+const BACKUP_VISIBLE = "HideProtectionIcon.visible"
+const BACKUP_ITEM = "HideProtectionIcon.trackedItem" // {existed, pairs}
+const BACKUP_ACTIVITIES = "HideProtectionIcon.hiddenActivities" // string[]
+const BACKUP_APPLIED = "HideProtectionIcon.applied"
 
 let started = false
 let applying = false
@@ -54,8 +54,8 @@ function controlCenterPlist() {
     return homeDirectory() + "/Library/Group Containers/" + CONTAINER_NAME +
         "/Library/Preferences/" + CONTAINER_NAME + ".plist"
 }
-function log(...args) { console.log("[Protectionless]", ...args) }
-function warn(...args) { console.error("[Protectionless]", ...args) }
+function log(...args) { console.log("[HideProtectionIcon]", ...args) }
+function warn(...args) { console.error("[HideProtectionIcon]", ...args) }
 
 function delay(seconds) {
     return new Promise(resolve => hs.timer.doAfter(seconds, resolve))
