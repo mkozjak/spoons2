@@ -1,0 +1,6 @@
+{
+    "name": "AppShortcuts",
+    "author": "Mario Kozjak",
+    "version": "0.1.0",
+    "description": "App-specific keyboard shortcuts, including tab reordering in Terminal."
+}
