@@ -4,10 +4,10 @@ System-wide and app-specific keyboard shortcuts for Hammerspoon 2.
 
 ## Arrow keys
 
-Press **⌥H**, **⌥J**, **⌥K**, or **⌥L** for **←**, **↓**, **↑**, or **→**.
-Holding a shortcut repeats the arrow. The remap runs on your Mac, so a
-local terminal sends its usual arrow-key sequences to an SSH session.
-No remote configuration is required.
+Press **⌥H** or **⌥L** to move one word backward or forward
+(**⌥←** or **⌥→**). Press **⌥J** or **⌥K** for **↓** or **↑**.
+Holding a shortcut repeats it. In SSH and tmux, word movement depends on
+how your terminal and remote application handle Option + Left/Right.
 
 ## Terminal
 

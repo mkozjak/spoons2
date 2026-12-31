@@ -7,12 +7,13 @@ static struct {
     CGKeyCode letter;
     CGKeyCode arrow;
     UniChar character;
+    CGEventFlags arrowModifiers;
     bool held;
 } shortcuts[] = {
-    {kVK_ANSI_H, kVK_LeftArrow,  0xf702, false},
-    {kVK_ANSI_J, kVK_DownArrow,  0xf701, false},
-    {kVK_ANSI_K, kVK_UpArrow,    0xf700, false},
-    {kVK_ANSI_L, kVK_RightArrow, 0xf703, false},
+    {kVK_ANSI_H, kVK_LeftArrow,  0xf702, kCGEventFlagMaskAlternate, false},
+    {kVK_ANSI_J, kVK_DownArrow,  0xf701, 0, false},
+    {kVK_ANSI_K, kVK_UpArrow,    0xf700, 0, false},
+    {kVK_ANSI_L, kVK_RightArrow, 0xf703, kCGEventFlagMaskAlternate, false},
 };
 
 static CGEventRef remap(CGEventTapProxy proxy, CGEventType type,
@@ -44,7 +45,7 @@ static CGEventRef remap(CGEventTapProxy proxy, CGEventType type,
         CGEventKeyboardSetUnicodeString(arrow, 1, &shortcuts[i].character);
         CGEventSetFlags(arrow, (flags & (kCGEventFlagMaskAlphaShift | kCGEventFlagMaskShift |
             kCGEventFlagMaskCommand | kCGEventFlagMaskControl)) |
-            kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
+            shortcuts[i].arrowModifiers | kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
         CGEventSetIntegerValueField(arrow, kCGKeyboardEventAutorepeat, repeat);
         CGEventSetTimestamp(arrow, CGEventGetTimestamp(event));
         return arrow;

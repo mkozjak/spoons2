@@ -2,5 +2,5 @@
     "name": "AppShortcuts",
     "author": "Mario Kozjak",
     "version": "0.1.0",
-    "description": "System-wide Option + H/J/K/L arrow keys and Terminal tab reordering."
+    "description": "System-wide Option + H/L word movement, Option + J/K vertical arrows, and Terminal tab reordering."
 }
