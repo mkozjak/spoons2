@@ -1,12 +1,21 @@
 # AppShortcuts
 
-App-specific keyboard shortcuts for Hammerspoon 2.
+System-wide and app-specific keyboard shortcuts for Hammerspoon 2.
+
+## Arrow keys
+
+Press **⌥H**, **⌥J**, **⌥K**, or **⌥L** for **←**, **↓**, **↑**, or **→**.
+Holding a shortcut repeats the arrow. The remap runs on your Mac, so a
+local terminal sends its usual arrow-key sequences to an SSH session.
+No remote configuration is required.
 
 ## Terminal
 
 Press **⌘⇧H** or **⌘⇧L** in Terminal to move the selected tab one position
 left or right. At either end of the tab bar, the shortcut leaves the tab in place.
 Other apps receive the keys as usual.
+
+## Setup
 
 Add this to your Hammerspoon 2 `init.js` and reload the config:
 

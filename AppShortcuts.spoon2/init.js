@@ -1,5 +1,6 @@
 const terminalID = "com.apple.Terminal"
 const heldKeys = new Set()
+const heldArrows = new Map()
 let watcher = null
 let dragging = false
 
@@ -62,16 +63,37 @@ const spoon = {
     start() {
         if (watcher) return
         const { keyDown, keyUp } = hs.eventtap.eventTypes
+        const keys = hs.keycodes.map
+        const arrows = new Map([
+            [keys.h, keys.left],
+            [keys.j, keys.down],
+            [keys.k, keys.up],
+            [keys.l, keys.right]
+        ])
         watcher = hs.eventtap.addWatcher([keyDown, keyUp], event => {
             const code = event.keyCode
-            if (event.code === keyUp) return !heldKeys.delete(code)
+            const flags = event.flags
+            let arrow = heldArrows.get(code)
+            if (event.code === keyUp) {
+                heldArrows.delete(code)
+                if (heldKeys.delete(code)) return hs.eventtap.consume
+            } else if (arrow === undefined && !heldKeys.has(code) &&
+                flags.includes("alt") &&
+                !["cmd", "shift", "ctrl", "fn"].some(modifier => flags.includes(modifier))) {
+                arrow = arrows.get(code)
+                if (arrow !== undefined) heldArrows.set(code, arrow)
+            }
+            if (arrow !== undefined) {
+                event.keyCode = arrow
+                event.flags = flags.filter(modifier => modifier !== "alt")
+                return hs.eventtap.emit
+            }
+            if (event.code === keyUp) return hs.eventtap.emit
             if (heldKeys.has(code)) return hs.eventtap.consume
 
-            const keys = hs.keycodes.map
             const direction = code === keys.h ? -1 : code === keys.l ? 1 : 0
             if (!direction) return hs.eventtap.emit
 
-            const flags = event.flags
             if (!flags.includes("cmd") || !flags.includes("shift") ||
                 ["alt", "ctrl", "fn"].some(modifier => flags.includes(modifier))) {
                 return hs.eventtap.emit
@@ -86,11 +108,11 @@ const spoon = {
             })
             return hs.eventtap.consume
         })
-        if (!watcher) throw new Error("Could not create the Terminal tab shortcut event tap")
+        if (!watcher) throw new Error("Could not create the keyboard shortcut event tap")
         watcher.start()
         if (!watcher.isEnabled()) {
             spoon.stop()
-            throw new Error("Could not start the Terminal tab shortcut event tap")
+            throw new Error("Could not start the keyboard shortcut event tap")
         }
     },
 
@@ -99,6 +121,7 @@ const spoon = {
         hs.eventtap.removeWatcher(watcher)
         watcher = null
         heldKeys.clear()
+        heldArrows.clear()
     }
 }
 
