@@ -1,3 +1,4 @@
+// Modified 2027-01-01 for HideMenuBarItems: gate Live Activity writes on the configured indicator.
 // Plain Objective-C macOS bridge (compiled with -fobjc-arc -fno-exceptions,
 // zero C++ / libc++.1.dylib). All Apple SDK C/ObjC APIs are type-checked
 // directly against Apple's SDK headers, while state machines live in pure
@@ -1293,7 +1294,7 @@ static void timer_disarm(dispatch_source_t timer) {
 // self-tap and zero-mask filters) to opt out newly launched third-party apps
 // without installing a tap or reading input events.
 - (void)checkActiveTapOwners {
-    if (!self.running || nolive_sweep_fsm_is_locked(self.sweepFsm)) return;
+    if (!self.excludesAXVisualSupport || !self.running || nolive_sweep_fsm_is_locked(self.sweepFsm)) return;
     const LibAccessibilityAPI *api = lib_accessibility_api();
     if (!api->get_hidden || !api->set_hidden) return;
     if (![self ensureUniversalAccessWritableSilent]) return;
@@ -1378,6 +1379,7 @@ static void timer_disarm(dispatch_source_t timer) {
 }
 
 - (void)sweepLiveActivitiesWithReason:(uint8_t)reason {
+    if (!self.excludesAXVisualSupport) return;
     const LibAccessibilityAPI *api = lib_accessibility_api();
     if (!api->get_hidden || !api->set_hidden) return;
 

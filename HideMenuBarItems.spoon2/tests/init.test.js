@@ -50,7 +50,7 @@ test("forwards configured flags and reuses an active agent", async () => {
     await Promise.all([spoon.start(), spoon.hide()])
     assert.deepEqual(commands.map(command => command.slice(1)), [
         ["status", "--json"],
-        ["install", "--exclude", "com.example.menu", "--exclude", "/path with spaces/agent", "--verbose"],
+        ["install", "--exclude", "com.example.menu", "--exclude", "/path with spaces/agent", "--items-only", "--verbose"],
         ["status", "--json"]
     ])
 })
@@ -65,6 +65,7 @@ test("leaves independently managed NoLive alone", async () => {
 
 test("a missing grant cannot start or claim the agent", async () => {
     const { spoon, defaults, state } = fixture()
+    spoon.exclude = ["com.apple.accessibility.AXVisualSupportAgent"]
     state.live_activity_writable = false
     await assert.rejects(spoon.hide(), /spoon.grant/)
     assert.equal(defaults.has(key), false)
@@ -82,7 +83,7 @@ test("failed uninstall preserves ownership and retries with the original executa
     assert.equal(defaults.has(key), true)
     errors.delete("uninstall")
     await spoon.show()
-    assert.deepEqual(commands.at(-1), [originalPath, "uninstall"])
+    assert.deepEqual(commands.at(-1), [originalPath, "uninstall", "--items-only"])
     assert.equal(defaults.has(key), false)
 })
 
@@ -96,7 +97,7 @@ test("pause preserves restore information and show can restore after pause", asy
     await spoon.start()
     assert.equal(state.launchagent_running, true)
     await spoon.show()
-    assert.deepEqual(commands.at(-1).slice(1), ["uninstall"])
+    assert.deepEqual(commands.at(-1).slice(1), ["uninstall", "--items-only"])
     assert.equal(defaults.has(key), false)
 })
 
@@ -116,6 +117,7 @@ test("failed install can be cleaned up and status exposes backend state", async 
 
 test("pause and restart do not change which previously hidden clients are preserved", async () => {
     const { spoon, state, commands } = fixture()
+    spoon.exclude = ["com.apple.accessibility.AXVisualSupportAgent"]
     state.clients = [{ id: "com.example.preexisting", hidden: true }]
     await spoon.start()
     spoon.restoreOnStop = false
@@ -144,16 +146,29 @@ test("removing an exclusion restores the previous configuration before reinstall
     await spoon.start()
 
     spoon.exclude = []
-    errors.set("uninstall", "restore failed")
+    errors.set("restore-exclusions", "restore failed")
     await assert.rejects(spoon.start(), /restore failed/)
-    assert.deepEqual(defaults.get(key).flags, ["--exclude", "com.docker.docker"])
+    assert.deepEqual(defaults.get(key).flags, ["--exclude", "com.docker.docker", "--items-only"])
 
-    errors.delete("uninstall")
+    errors.delete("restore-exclusions")
     await spoon.start()
     assert.deepEqual(commands.slice(-3).map(command => command.slice(1)), [
-        ["uninstall"],
         ["status", "--json"],
-        ["install"]
+        ["restore-exclusions", "com.docker.docker"],
+        ["install", "--items-only"]
     ])
-    assert.deepEqual(defaults.get(key).flags, [])
+    assert.deepEqual(defaults.get(key).flags, ["--items-only"])
+})
+
+test("removing the Protection Override entry restores Live Activities before switching modes", async () => {
+    const { spoon, state, commands } = fixture()
+    state.clients = [{ id: "com.example.preexisting", hidden: true }]
+    spoon.exclude = ["com.apple.accessibility.AXVisualSupportAgent", "com.docker.docker"]
+    await spoon.start()
+    spoon.exclude = ["com.docker.docker"]
+    await spoon.start()
+    assert.deepEqual(commands.slice(-2).map(command => command.slice(1)), [
+        ["uninstall", "com.example.preexisting"],
+        ["install", "--exclude", "com.docker.docker", "--items-only"]
+    ])
 })

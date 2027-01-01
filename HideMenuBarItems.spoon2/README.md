@@ -1,7 +1,7 @@
 # HideMenuBarItems
 
-Hide selected menu bar items alongside the System & App Protection Override
-indicator on macOS 27.3+. The Spoon exposes NoLive's native background agent through
+Hide selected menu bar items, including the optional System & App Protection
+Override indicator, on macOS 27.3+. The Spoon exposes NoLive's native background agent through
 Hammerspoon configuration and commands.
 
 ## Build and configure
@@ -18,7 +18,7 @@ hs.spoons.use("HideMenuBarItems", {
     path: "/absolute/path/to/HideMenuBarItems.spoon2",
     start: false,
     config: {
-        exclude: [], // Additional menu bar icons to hide, by bundle ID or executable path.
+        exclude: ["com.docker.docker", "com.apple.accessibility.AXVisualSupportAgent"],
         verbose: false,
         restoreOnStop: true
     }
@@ -43,13 +43,15 @@ Once both grants work, set `start: true` to launch the agent when the Spoon
 loads. `noLivePath` defaults to the bundled executable. If overriding it, use a
 build of this Spoon's vendored NoLive so `show()` has verified restore behavior.
 Changes to `exclude` and `verbose` take effect on the next `start()` or
-`hide()`. The Spoon restores the previous configuration before restarting
-NoLive. With `start: true`, reloading Hammerspoon applies the changes.
+`hide()`. The Spoon restores removed menu bar exclusions before restarting
+NoLive. Changes to ordinary items keep Protection Override settings applied
+when the indicator stays in the list. With `start: true`, reloading Hammerspoon applies the changes.
 Run `show()` before moving the executable or removing the Spoon.
 
-Both `start()` and `hide()` start monitoring all Protection Override clients.
-NoLive's `exclude` setting adds menu bar icons to hide. It has no per-client
-Protection Override monitor setting. `status()` includes access checks,
+List bundle IDs or absolute executable paths in `exclude`. Add
+`com.apple.accessibility.AXVisualSupportAgent` to hide both forms of the
+Protection Override indicator. Omit it for regular menu bar items only.
+The default list is empty. `status()` includes access checks,
 observed hidden clients, and LaunchAgent state under `noLive`.
 
 `show()` stops monitoring and asks NoLive to restore defaults for the

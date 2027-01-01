@@ -1,6 +1,9 @@
 // Keep the persisted key so an agent started before the rename can still be restored.
 const OWNERSHIP = "HideProtectionIcon.noLiveAgent"
 
+const PROTECTION_OVERRIDE = "com.apple.accessibility.AXVisualSupportAgent"
+const ITEMS_ONLY = "--items-only"
+
 let queue = Promise.resolve()
 
 function enqueue(operation) {
@@ -35,11 +38,11 @@ async function readStatus(path) {
     return state
 }
 
-function checkPermissions(state) {
-    if (!state.live_activity_api) {
+function checkPermissions(state, protectionOverride) {
+    if (protectionOverride && !state.live_activity_api) {
         throw new Error("NoLive's Live Activity API is unavailable on this macOS version")
     }
-    if (!state.live_activity_writable || !state.controlcenter_access) {
+    if (!state.controlcenter_access || (protectionOverride && !state.live_activity_writable)) {
         throw new Error("NoLive needs scoped preference access. Run and approve spoon.grant(), then retry.")
     }
 }
@@ -51,6 +54,7 @@ function daemonFlags() {
         throw new Error("exclude must contain bundle identifiers or absolute executable paths")
     }
     const flags = [...new Set(spoon.exclude)].flatMap(value => ["--exclude", value])
+    if (!spoon.exclude.includes(PROTECTION_OVERRIDE)) flags.push(ITEMS_ONLY)
     if (spoon.verbose) flags.push("--verbose")
     return flags
 }
@@ -58,28 +62,34 @@ function daemonFlags() {
 async function start() {
     const path = spoon.noLivePath
     const flags = daemonFlags()
-    let owner = hs.userdefaults.get(OWNERSHIP)
+    const owner = hs.userdefaults.get(OWNERSHIP)
     if (owner && owner.path !== path) {
         throw new Error("Run show() before changing NoLive's path")
     }
 
-    let state = await readStatus(path)
+    const state = await readStatus(path)
     if (!owner && (state.launchagent_installed || state.launchagent_running)) {
         throw new Error("A separately managed NoLive LaunchAgent exists. Uninstall it before starting the Spoon.")
     }
-    checkPermissions(state)
-    if (owner && JSON.stringify(owner.flags) !== JSON.stringify(flags)) {
+    const protectionOverride = !flags.includes(ITEMS_ONLY)
+    const previouslyHidOverride = owner && !owner.flags.includes(ITEMS_ONLY)
+    checkPermissions(state, protectionOverride)
+    const changed = owner && JSON.stringify(owner.flags) !== JSON.stringify(flags)
+    if (previouslyHidOverride && !protectionOverride) {
         await stop(true)
-        owner = null
-        state = await readStatus(path)
+    } else if (changed) {
+        const removed = owner.flags.filter((value, index, previous) =>
+            previous[index - 1] === "--exclude" && !flags.includes(value))
+        if (removed.length) await run(path, "restore-exclusions", ...removed)
+    } else if (owner && state.launchagent_installed && state.launchagent_running) {
+        return
     }
-    if (owner && state.launchagent_installed && state.launchagent_running) return
 
     // Install can leave a LaunchAgent on disk even when bootstrap fails.
-    if (!owner) {
-        const keepHidden = state.clients.filter(client => client.hidden).map(client => client.id)
-        hs.userdefaults.set(OWNERSHIP, { path, flags, keepHidden })
-    }
+    const keepHidden = protectionOverride
+        ? (previouslyHidOverride ? owner.keepHidden : state.clients.filter(client => client.hidden).map(client => client.id))
+        : []
+    hs.userdefaults.set(OWNERSHIP, { path, flags, keepHidden })
     await run(path, "install", ...flags)
 }
 
@@ -99,7 +109,8 @@ async function stop(restore) {
         return
     }
 
-    await run(recoveryPath(owner), "uninstall", ...owner.keepHidden)
+    const restoreArgs = owner.flags.includes(ITEMS_ONLY) ? [ITEMS_ONLY] : owner.keepHidden
+    await run(recoveryPath(owner), "uninstall", ...restoreArgs)
     hs.userdefaults.clear(OWNERSHIP)
 }
 
@@ -129,7 +140,7 @@ const spoon = {
         return enqueue(async () => {
             const path = recoveryPath(hs.userdefaults.get(OWNERSHIP))
             await run(path, "grant")
-            checkPermissions(await readStatus(path))
+            checkPermissions(await readStatus(path), spoon.exclude.includes(PROTECTION_OVERRIDE))
         })
     },
     start() { return enqueue(start) },
@@ -145,8 +156,9 @@ const spoon = {
             const owner = hs.userdefaults.get(OWNERSHIP)
             const state = await readStatus(recoveryPath(owner))
             return {
-                applied: Boolean(owner && state.launchagent_running && state.allowlist_applied &&
-                    state.clients.every(client => client.hidden)),
+                applied: Boolean(owner && state.launchagent_running &&
+                    (owner.flags.includes(ITEMS_ONLY) ||
+                        (state.allowlist_applied && state.clients.every(client => client.hidden)))),
                 restorePending: Boolean(owner),
                 hiddenClients: state.clients.filter(client => client.hidden).map(client => client.id),
                 fallbackSymbolAllowed: state.controlcenter_access ? !state.allowlist_applied : null,

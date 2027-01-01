@@ -57,7 +57,8 @@ mod cli {
             daemon_args: Vec<String>,
         },
         Stop,
-        Uninstall { keep_hidden: Vec<String> },
+        RestoreExclusions { targets: Vec<String> },
+        Uninstall { keep_hidden: Vec<String>, items_only: bool },
         VerifyHidden {
             client_id: String,
         },
@@ -109,6 +110,7 @@ EXAMPLES:
         let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
+                "--items-only" => excluded_bundles.retain(|id| id != DEFAULT_EXCLUDED_BUNDLE_ID),
                 "--verbose" | "-v" => {
                     verbose = true;
                 }
@@ -187,8 +189,10 @@ EXAMPLES:
                 }
                 Ok(Command::Stop)
             }
+            "restore-exclusions" => Ok(Command::RestoreExclusions { targets: rest.to_vec() }),
             "uninstall" => Ok(Command::Uninstall {
-                keep_hidden: rest.to_vec(),
+                keep_hidden: rest.iter().filter(|arg| arg.as_str() != "--items-only").cloned().collect(),
+                items_only: rest.iter().any(|arg| arg == "--items-only"),
             }),
             "--_verify-hidden" => {
                 let client_id = rest
@@ -567,11 +571,38 @@ EXAMPLES:
                     1
                 }
             },
-            Command::Uninstall { keep_hidden } => {
+            Command::RestoreExclusions { mut targets } => {
+                targets.retain(|id| id != DEFAULT_EXCLUDED_BUNDLE_ID);
+                if targets.is_empty() {
+                    return 0;
+                }
+                if !bridge::is_controlcenter_access_granted() {
+                    eprintln!("error: restoring exclusions requires Control Center access; run nolive grant and retry");
+                    return 1;
+                }
+                if let Err(e) = launchagent::stop() {
+                    eprintln!("error: {e}");
+                    return 1;
+                }
+
+                bridge::restore_allowlist_entries(&targets);
+                if targets
+                    .iter()
+                    .any(|id| bridge::is_allowlist_disallowed(id) != Some(false))
+                {
+                    eprintln!("error: could not verify the Control Center restore");
+                    return 1;
+                }
+                0
+            }
+            Command::Uninstall { keep_hidden, items_only } => {
                 // Collect any custom `--exclude` bundle IDs from the LaunchAgent plist
                 // before removing it, then stop & wait for the daemon to exit FIRST so
                 // its VNODE watcher cannot race and re-apply the allowlist while restoring.
-                let mut bundles_to_restore = vec![DEFAULT_EXCLUDED_BUNDLE_ID.to_owned()];
+                let mut bundles_to_restore = Vec::new();
+                if !items_only {
+                    bundles_to_restore.push(DEFAULT_EXCLUDED_BUNDLE_ID.to_owned());
+                }
                 for extra in launchagent::read_installed_excluded_bundles() {
                     if !bundles_to_restore.iter().any(|b| b == &extra) {
                         bundles_to_restore.push(extra);
@@ -584,8 +615,8 @@ EXAMPLES:
                 }
 
                 if !bridge::is_controlcenter_access_granted()
-                    || !bridge::live_activity_api_available()
-                    || !bridge::is_universalaccess_writable()
+                    || (!items_only && (!bridge::live_activity_api_available()
+                        || !bridge::is_universalaccess_writable()))
                 {
                     eprintln!("error: restoration requires both preference grants; run nolive grant and retry");
                     return 1;
@@ -600,22 +631,24 @@ EXAMPLES:
                     return 1;
                 }
 
-                let hidden_clients: Vec<_> = bridge::enumerate_clients()
-                    .into_iter()
-                    .filter(|client| client.is_hidden && !keep_hidden.contains(&client.id))
-                    .collect();
-                {
-                    let scope = bridge::UniversalAccessScope::enter();
-                    for client in &hidden_clients {
-                        scope.set_live_activity_hidden(&client.id, false);
+                if !items_only {
+                    let hidden_clients: Vec<_> = bridge::enumerate_clients()
+                        .into_iter()
+                        .filter(|client| client.is_hidden && !keep_hidden.contains(&client.id))
+                        .collect();
+                    {
+                        let scope = bridge::UniversalAccessScope::enter();
+                        for client in &hidden_clients {
+                            scope.set_live_activity_hidden(&client.id, false);
+                        }
                     }
-                }
-                if hidden_clients
-                    .iter()
-                    .any(|client| verify_persisted_hidden(&client.id) != Some(false))
-                {
-                    print_cfprefsd_denied_hint();
-                    return 1;
+                    if hidden_clients
+                        .iter()
+                        .any(|client| verify_persisted_hidden(&client.id) != Some(false))
+                    {
+                        print_cfprefsd_denied_hint();
+                        return 1;
+                    }
                 }
 
                 match launchagent::uninstall() {
@@ -662,7 +695,7 @@ EXAMPLES:
             assert_eq!(parse_args(&s(&["stop"])).unwrap(), Command::Stop);
             assert_eq!(
                 parse_args(&s(&["uninstall", "com.foo.bar"])).unwrap(),
-                Command::Uninstall { keep_hidden: s(&["com.foo.bar"]) }
+                Command::Uninstall { keep_hidden: s(&["com.foo.bar"]), items_only: false }
             );
             assert_eq!(
                 parse_args(&s(&["hide", "com.foo.bar"])).unwrap(),
