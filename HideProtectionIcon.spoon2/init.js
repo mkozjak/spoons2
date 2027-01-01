@@ -267,9 +267,17 @@ function concat(parts) {
 // --- defaults / plist helpers -------------------------------------------
 
 async function runHelper(args) {
-    const r = await hs.task.runAsync(spoon.helperPath, args)
-    if (r.exitCode !== 0) throw new Error("hide-protection-icon " + args.join(" ") + " exited " + r.exitCode + ": " + (r.stderr || "").trim())
-    return r.stdout
+    const command = "hide-protection-icon " + args[0]
+    let result
+    try {
+        result = await hs.task.runAsync(spoon.helperPath, args)
+    } catch (error) {
+        throw new Error(command + ": " + (error.message || error), { cause: error })
+    }
+    if (result.exitCode !== 0) {
+        throw new Error(command + " exited " + result.exitCode + ": " + (result.stderr || "").trim())
+    }
+    return result.stdout
 }
 
 async function readHiddenClientsStrict() {

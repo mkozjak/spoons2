@@ -289,12 +289,21 @@ static int do_remove(const char *path, const char *bundle) {
 }
 
 static int read_hidden(CFStringRef domain, CFStringRef key, CFArrayRef *clients) {
-    if (!CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)) return 1;
+    if (!CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)) {
+        fputs("Could not synchronize current-host hidden-client preferences\n", stderr);
+        return 1;
+    }
     CFPropertyListRef value = CFPreferencesCopyValue(key, domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
     if (value) {
-        if (CFGetTypeID(value) != CFArrayGetTypeID()) return 1;
+        if (CFGetTypeID(value) != CFArrayGetTypeID()) {
+            fputs("Hidden-client preference is not an array\n", stderr);
+            return 1;
+        }
         for (CFIndex i = 0; i < CFArrayGetCount(value); i++) {
-            if (CFGetTypeID(CFArrayGetValueAtIndex(value, i)) != CFStringGetTypeID()) return 1;
+            if (CFGetTypeID(CFArrayGetValueAtIndex(value, i)) != CFStringGetTypeID()) {
+                fputs("Hidden-client preference contains a non-string entry\n", stderr);
+                return 1;
+            }
         }
     }
     *clients = value;
@@ -368,7 +377,12 @@ static int do_hidden(const char *domain, enum hidden_operation operation, const 
     }
     CFPreferencesSetValue(keyStr, updated, domainStr, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
     CFArrayRef now;
-    return read_hidden(domainStr, keyStr, &now) || !now || !arrays_equal(now, updated);
+    if (read_hidden(domainStr, keyStr, &now)) return 1;
+    if (!now || !arrays_equal(now, updated)) {
+        fputs("Hidden-client preference did not match after writing\n", stderr);
+        return 1;
+    }
+    return 0;
 }
 
 static int do_visible(const char *domain, const char *key, const char *value) {
