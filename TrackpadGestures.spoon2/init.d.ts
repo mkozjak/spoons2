@@ -16,8 +16,6 @@ declare const spoon: {
     restartOnWake: boolean
     consumeScroll: boolean
     commandScroll: boolean
-    tripleClickLinks: boolean
-    threeFingerTapLinks: boolean
     swipeSeconds: number
     clickSwipeSeconds: number
     minimumDistance: number

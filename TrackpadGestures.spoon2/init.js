@@ -20,35 +20,6 @@ function selectTab(app, safariTitle, menuTitles) {
     return menuTitles.some(title => app.selectMenuItemByName(title))
 }
 
-const openLinkScript = `
-on run argv
-    set linkURL to item 1 of argv
-    tell application id "com.apple.Safari"
-        if (count of windows) is 0 then
-            make new document with properties {URL:linkURL}
-        else
-            tell front window
-                set current tab to (make new tab at end of tabs with properties {URL:linkURL})
-            end tell
-        end if
-        activate
-    end tell
-end run
-`
-
-function openLinkInSafari(url) {
-    if (!/^https?:\/\//i.test(url)) return
-
-    const task = hs.task.create("/usr/bin/osascript", ["-e", openLinkScript, url],
-        (code, reason, error) => {
-            if (code !== 0) {
-                console.error(`[TrackpadGestures] Safari tab action failed (${reason}, ${code}) ${error ?? ""}`)
-            }
-        })
-    if (task) task.start()
-    else console.error("[TrackpadGestures] Could not start Safari tab action")
-}
-
 const actions = {
     closeTab(app) {
         return app.selectMenuItemByName(spoon.closeTabMenuTitle)
@@ -90,8 +61,6 @@ const spoon = {
     restartOnWake: true,
     consumeScroll: true,
     commandScroll: true,
-    tripleClickLinks: false,
-    threeFingerTapLinks: true,
     swipeSeconds: 0.65,
     clickSwipeSeconds: 0.65,
     minimumDistance: 0.1,
@@ -114,7 +83,7 @@ const spoon = {
             }
             bindings.set(gesture, action)
         }
-        if (!bindings.size && !spoon.commandScroll && !spoon.tripleClickLinks && !spoon.threeFingerTapLinks) return
+        if (!bindings.size && !spoon.commandScroll) return
 
         const args = [
             Number(bindings.has("swipeUp")),
@@ -128,9 +97,7 @@ const spoon = {
             Number(spoon.consumeScroll),
             Number(bindings.has("swipeLeft")),
             Number(bindings.has("swipeRight")),
-            Number(spoon.commandScroll),
-            Number(spoon.tripleClickLinks),
-            Number(spoon.threeFingerTapLinks)
+            Number(spoon.commandScroll)
         ].map(String)
 
         let pending = ""
@@ -150,12 +117,6 @@ const spoon = {
             const lines = (pending + data).split("\n")
             pending = lines.pop()
             for (const line of lines) {
-                const linkPrefix = "openLinkInSafari\t"
-                if (line.startsWith(linkPrefix)) {
-                    openLinkInSafari(line.slice(linkPrefix.length))
-                    continue
-                }
-
                 const action = bindings.get(line)
                 if (!action) continue
 

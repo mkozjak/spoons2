@@ -4,7 +4,6 @@
 | --- | --- |
 | Command + two-finger swipe up | Send ⌘↓ to jump to the bottom in apps that support it. |
 | Command + two-finger swipe down | Send ⌘↑ to jump to the top in apps that support it. |
-| Tap or click a web link with three fingers | Open the link in a new Safari tab. |
 | Three-finger swipe right | Show the previous tab. |
 | Three-finger swipe left | Show the next tab. |
 | Three-finger swipe up | Cycle through the frontmost app's visible, standard, non-minimized windows. The cycle follows window ID order and wraps at the end. |
@@ -24,7 +23,7 @@ Build the updated helper on the Mac that runs Hammerspoon 2. Run this from
 make build
 ```
 
-The Makefile builds `trackpad` with `xcrun clang` and links AppKit and ApplicationServices.
+The Makefile builds `trackpad` with `xcrun clang` and links ApplicationServices.
 
 Replace the previous gesture block or Spoon call in `init.js`:
 
@@ -77,8 +76,6 @@ hs.spoons.use("TrackpadGestures", {
 | `helperPath` | `trackpad` inside the Spoon | Path to an executable built from this version's source. |
 | `consumeClick` | `true` | Suppress the three-finger click and drag while the click gesture is enabled. Set to `false` to pass them through to the app. |
 | `restartOnWake` | `true` | Restart the gesture helper one second after system wake. Set to `false` to disable. |
-| `tripleClickLinks` | `false` | Opt into opening links in a new Safari tab by triple-clicking. This delays ordinary clicks on recognized links by the macOS double-click interval and replays them at their original position. |
-| `threeFingerTapLinks` | `true` | Enable short three-finger taps and stationary three-finger clicks on web links. |
 | `commandScroll` | `true` | Enable Command + two-finger swipes. |
 | `consumeScroll` | `true` | Suppress scrolling during any enabled three-finger gesture, including the remaining phase and momentum events of a suppressed horizontal scroll. |
 | `swipeSeconds` | `0.65` | Time to cross the movement threshold after a swipe begins. |
@@ -95,11 +92,3 @@ and Input Monitoring in System Settings.
 
 Safari uses **Window → Show Previous Tab** and **Window → Show Next Tab**
 directly. The configurable menu title lists apply to other apps.
-
-### Opening links in Safari
-
-Both gestures work in Safari and in other apps that expose HTTP or HTTPS links
-through macOS Accessibility. Safari selects the new tab in its front window, or
-opens a window if needed. Allow Hammerspoon to control Safari if macOS asks for
-Automation permission. If the macOS Look Up gesture also fires, change its
-setting under System Settings → Trackpad → Point & Click.
