@@ -37,8 +37,9 @@ hs.spoons.use("TrackpadGestures", {
 ```
 
 The previous `ThreeFingerCloseTab` executable uses the earlier event protocol.
-Build the helper above when migrating. The Spoon stops its helper on reload or
-quit. You can also call `hs.spoons.TrackpadGestures.stop()` manually.
+Build the helper above when migrating. The Spoon restarts its helper automatically
+after system wake by default. It stops the helper on reload or quit. You can also call
+`hs.spoons.TrackpadGestures.stop()` manually.
 
 ## Configuration
 
@@ -76,6 +77,7 @@ hs.spoons.use("TrackpadGestures", {
 | `closeTabMenuTitle` | `"Close Tab"` | Menu label used by the built-in close action. Set this for a localized menu. |
 | `helperPath` | `trackpad` inside the Spoon | Path to an executable built from this version's source. |
 | `consumeClick` | `true` | Suppress the three-finger click and drag while the click gesture is enabled. Set to `false` to pass them through to the app. |
+| `restartOnWake` | `true` | Restart the gesture helper one second after system wake. Set to `false` to disable. |
 | `tripleClickLinks` | `true` | Enable triple-clicking links. Ordinary clicks on recognized links wait for the macOS double-click interval. |
 | `threeFingerTapLinks` | `true` | Enable short three-finger taps and stationary three-finger clicks on web links. |
 | `commandScroll` | `true` | Enable Command + two-finger swipes. |

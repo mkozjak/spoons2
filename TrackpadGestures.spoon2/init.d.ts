@@ -13,6 +13,7 @@ declare const spoon: {
     previousTabMenuTitles: string[]
     nextTabMenuTitles: string[]
     consumeClick: boolean
+    restartOnWake: boolean
     consumeScroll: boolean
     commandScroll: boolean
     tripleClickLinks: boolean

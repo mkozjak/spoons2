@@ -1,4 +1,16 @@
 let detector = null
+let watchingWake = false
+let wakeTimer = null
+
+function onWake() {
+    wakeTimer?.stop()
+    // Give macOS time to bring the trackpad back before enumerating devices.
+    wakeTimer = hs.timer.doAfter(1, () => {
+        wakeTimer = null
+        spoon.stop()
+        spoon.start()
+    })
+}
 
 function selectTab(app, safariTitle, menuTitles) {
     if (app.bundleID === "com.apple.Safari") {
@@ -75,6 +87,7 @@ const spoon = {
     previousTabMenuTitles: ["Show Previous Tab", "Select Previous Tab", "Previous Tab", "Go to Previous Tab"],
     nextTabMenuTitles: ["Show Next Tab", "Select Next Tab", "Next Tab", "Go to Next Tab"],
     consumeClick: true,
+    restartOnWake: true,
     consumeScroll: true,
     commandScroll: true,
     tripleClickLinks: true,
@@ -158,9 +171,19 @@ const spoon = {
 
         detector = task
         task.start()
+        if (spoon.restartOnWake && !watchingWake) {
+            hs.power.on("systemDidWake", onWake)
+            watchingWake = true
+        }
     },
 
     stop() {
+        wakeTimer?.stop()
+        wakeTimer = null
+        if (watchingWake) {
+            hs.power.off("systemDidWake", onWake)
+            watchingWake = false
+        }
         const task = detector
         detector = null
         task?.terminate()
