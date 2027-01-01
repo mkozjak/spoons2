@@ -1,5 +1,8 @@
 # HideProtectionIcon — hardening plan
 
+This document describes the former native C helper. The current Spoon uses
+[NoLive](../HideProtectionIcon.spoon2/README.md).
+
 Date: 2026-12-31
 Status: **Implemented (JS + helper, Node-verified).** Phase 1
 correctness fixes, the Phase 2 native C helper

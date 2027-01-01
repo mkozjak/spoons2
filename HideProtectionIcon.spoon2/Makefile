@@ -1,11 +1,18 @@
-.PHONY: build test
+CARGO ?= cargo
+APP := NoLive.app/Contents
 
-build: hide-protection-icon
+.PHONY: build test native-test
 
-hide-protection-icon: helper.c
-	xcrun clang -O2 -Wall -Wextra -framework CoreFoundation $< -o $@
+build:
+	test "$$(uname -s)" = Darwin
+	$(CARGO) build --locked --release --manifest-path nolive/Cargo.toml --target-dir nolive/target
+	mkdir -p $(APP)/MacOS
+	cp nolive/Info.plist $(APP)/Info.plist
+	cp nolive/target/release/nolive $(APP)/MacOS/nolive
+	codesign --force --sign - NoLive.app
 
-# Node tests (init.test.js + helper.test.js, which compiles helper.c
-# against tests/cf-shim.c). Run on the Mac or in CI with Node + a C compiler.
 test:
-	node --test tests/init.test.js tests/helper.test.js
+	node --test tests/init.test.js
+
+native-test:
+	$(CARGO) test --locked --manifest-path nolive/Cargo.toml

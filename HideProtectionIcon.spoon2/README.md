@@ -1,77 +1,81 @@
 # HideProtectionIcon
 
-Hide the macOS 27.3+ System & App Protection Override menu bar icon in
-Hammerspoon 2, combining the techniques from
-[stephenrobles/Protectionless](https://github.com/stephenrobles/Protectionless)
-and [stuible/disbar](https://github.com/stuible/disbar):
+Hide the macOS 27.3+ System & App Protection Override Live Activity and fallback
+menu bar icon. The Spoon exposes NoLive's native background agent through
+Hammerspoon configuration and commands.
 
-1. `APIUsageLiveActivityHiddenClients` in `com.apple.universalaccess` hides the
-   Live Activity pill (and the Dynamic Island form) for every app using the
-   override.
-2. `AXVisualSupportAgent`'s entry in Control Center's `trackedApplications`
-   (`isAllowed=false`) and its own `NSStatusItem VisibleCC Item-0` flag hide
-   the plain fallback symbol shown when the pill is gone.
+## Upgrade from the old Spoon
 
-Build the native helper first (on the Mac that runs Hammerspoon 2):
+Before switching, run `show()` in the old version and confirm that its
+`status().restorePending` is false. If you already updated with recovery data
+present, load the previous version from commit `98ed1c9`, build its helper, and
+run its `show()` before loading this version. Remove the old `helperPath`,
+`checkInterval`, and `apps` settings.
 
-```sh
-cd HideProtectionIcon.spoon2 && make build
-```
+If you already installed NoLive independently, uninstall its LaunchAgent using
+that installation before starting the Spoon. Both use the same LaunchAgent.
 
-The helper uses CoreFoundation to read and write the preferences and to
-snapshot the Control Center entries in their original plist types. The
-spoon records recovery data in Hammerspoon preferences before making changes.
-For a manual test, load the spoon with monitoring off:
+## Build and configure
+
+On the target Mac, install the Apple Command Line Tools and a current Rust
+toolchain, then run `make build` inside this Spoon. This builds and ad hoc signs
+the bundled NoLive.app from the versioned source.
 
 ```js
-hs.spoons.use("HideProtectionIcon", {
+await hs.spoons.use("HideProtectionIcon", {
     path: "/absolute/path/to/HideProtectionIcon.spoon2",
-    start: false
-}).catch(error => console.error(error.message))
+    start: false,
+    config: {
+        exclude: [], // Additional menu bar icons to hide, by bundle ID or executable path.
+        verbose: false,
+        restoreOnStop: true
+    }
+})
+
+const icon = hs.spoons.HideProtectionIcon
+await icon.grant() // Approve NoLive's scoped preference access prompts.
+await icon.hide()
 ```
 
-Default hotkeys (configurable via the Spoon's `bindings`/`defaultHotkeys`):
+Once both grants work, set `start: true` to launch the agent when the Spoon
+loads. `noLivePath` defaults to the bundled executable. If overriding it, use a
+build of this Spoon's vendored NoLive so `show()` has verified restore behavior.
+Run `show()` before moving the executable, changing daemon options, or
+removing the Spoon.
+
+Both `start()` and `hide()` start monitoring all Protection Override clients.
+NoLive's `exclude` setting adds menu bar icons to hide. It has no per-client
+Protection Override monitor setting. `status()` includes access checks,
+observed hidden clients, and LaunchAgent state under `noLive`.
+
+`show()` stops monitoring and asks NoLive to restore defaults for the
+Control Center entries it manages and re-enable newly hidden Live Activities.
+Live Activities already hidden at startup are preserved.
+A failed restore keeps the recovery information so `show()` can be retried after
+fixing access. `stop()` and Hammerspoon shutdown also restore by default.
+With `restoreOnStop: false`, they pause the agent and retain settings for a
+later restart or `show()`.
 
 | Hotkey | Action |
 | --- | --- |
-| ⌘⌥P | Toggle the icon |
-| ⌘⌥⇧P | Hide the icon |
-| ⌘⌥⇧H | Show the icon |
+| ⌘⌥P | Toggle NoLive |
+| ⌘⌥⇧P | Hide and monitor |
+| ⌘⌥⇧H | Stop and restore |
 
-The Spoon re-checks on a 15-second fast poll plus a 60-second thorough
-pass (strict `DisplayInUseState` rescan; set `checkInterval` to `0` to
-disable both), and nudges the fallback symbol on wake and on MenuBarAgent / agent launch,
-since it only drops when MenuBarAgent sees it go from allowed to not allowed.
-Use `hs.spoons.HideProtectionIcon.hide()` for a one-time test.
-`show()` stops monitoring and verifies the restore before clearing its
-backups. If a preference cannot be restored, `show()` rejects and keeps
-the backup for that preference so it can be retried. Run `show()` before
-removing the spoon. The `restorePending` field from `status()` indicates
-that recovery records are still present. Stopping or shutting down also attempts restore
-when `restoreOnStop` is enabled. Rebuild the helper when updating.
+## NoLive source and attribution
 
-To inspect the current state from the Hammerspoon console, call the
-logging methods through `console` so they retain their native receiver.
+The bundled [NoLive source](nolive) comes from syscl and the NoLive Contributors,
+at [upstream commit b3cea18](https://github.com/syscl/NoLive/tree/b3cea18f7d094f54bb4cd14b0232ddb959bd004f).
+See its [GPL-3.0-only license](nolive/LICENSE) and [required notice](nolive/NOTICE).
+Local changes select the invoked app bundle and verify restoration before
+discarding the LaunchAgent configuration.
 
-```js
-hs.spoons.HideProtectionIcon.status()
-    .then(status => console.log(status))
-    .catch(error => console.error(error.stack || error.message || String(error)))
-```
+## Verify on the target Mac
 
-## Policy
-
-- **Default scope: `apps: null` (hide all).** Every client in
-  `DisplayInUseState` — including Hammerspoon itself — is hidden. Setting
-  `apps` to a list scopes only the Live Activity half; the fallback
-  symbol (`trackedApplications` / `VisibleCC`) is always global.
-- **Permissions:** The native helper uses the access macOS grants to
-  Hammerspoon. On macOS 27.3.1, a denied write to the current-host
-  `com.apple.universalaccess` preferences can appear as a synchronization
-  failure after `hidden-add` writes. The system log identifies it as
-  `deny(1) user-preference-write com.apple.universalaccess`. When policy
-  denies this access, `hide()` cannot complete. The spoon has no per-file
-  permission prompt.
-- **Auto-start gate:** keep `start: true` off until the Phase 5 runtime
-  checklist passes on macOS 27.3+ / Hammerspoon 2; use the hotkeys or
-  `spoon.hide()` until then.
+With auto-start off, run `grant()` and confirm both
+`status().noLive.live_activity_writable` and
+`status().noLive.controlcenter_access` are true. Run `hide()` and check both
+indicator forms with an active Protection Override client. Repeat after wake
+and after starting another client. Run `show()` and confirm the LaunchAgent
+is removed and the indicator returns. If the console reports a restore failure,
+keep the build in place, run `grant()` again, and retry `show()`.
