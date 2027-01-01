@@ -1,36 +1,28 @@
-# HideProtectionIcon
+# HideMenuBarItems
 
-Hide the macOS 27.3+ System & App Protection Override Live Activity and fallback
-menu bar icon. The Spoon exposes NoLive's native background agent through
+Hide selected menu bar items alongside the System & App Protection Override
+indicator on macOS 27.3+. The Spoon exposes NoLive's native background agent through
 Hammerspoon configuration and commands.
 
-## Upgrade from the old Spoon
-
-Before switching, run `show()` in the old version and confirm that its
-`status().restorePending` is false. If you already updated with recovery data
-present, load the previous version from commit `98ed1c9`, build its helper, and
-run its `show()` before loading this version. Remove the old `helperPath`,
-`checkInterval`, and `apps` settings.
-
-If you already installed NoLive independently, uninstall its LaunchAgent using
-that installation before starting the Spoon. Both use the same LaunchAgent.
-
 ## Build and configure
+
+If you manage NoLive independently, uninstall its LaunchAgent before starting
+the Spoon. Both use the same LaunchAgent.
 
 On the target Mac, install the Apple Command Line Tools and a current Rust
 toolchain, then run `make build` inside this Spoon. This builds and ad hoc signs
 the bundled NoLive.app from the versioned source.
 
 ```js
-hs.spoons.use("HideProtectionIcon", {
-    path: "/absolute/path/to/HideProtectionIcon.spoon2",
+hs.spoons.use("HideMenuBarItems", {
+    path: "/absolute/path/to/HideMenuBarItems.spoon2",
     start: false,
     config: {
         exclude: [], // Additional menu bar icons to hide, by bundle ID or executable path.
         verbose: false,
         restoreOnStop: true
     }
-}).then(() => console.log("HideProtectionIcon loaded"))
+}).then(() => console.log("HideMenuBarItems loaded"))
   .catch(error => console.error(error.message))
 ```
 
@@ -38,13 +30,13 @@ Once loaded, enter this in the Hammerspoon console and approve any scoped
 permission prompts:
 
 ```js
-hs.spoons.HideProtectionIcon.grant().then(() => hs.spoons.HideProtectionIcon.status()).then(status => console.log(status)).catch(error => console.error(error.message))
+hs.spoons.HideMenuBarItems.grant().then(() => hs.spoons.HideMenuBarItems.status()).then(status => console.log(status)).catch(error => console.error(error.message))
 ```
 
 With both access checks reporting `true`, enter:
 
 ```js
-hs.spoons.HideProtectionIcon.hide().catch(error => console.error(error.message))
+hs.spoons.HideMenuBarItems.hide().catch(error => console.error(error.message))
 ```
 
 Once both grants work, set `start: true` to launch the agent when the Spoon

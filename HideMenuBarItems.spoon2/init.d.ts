@@ -26,7 +26,6 @@ declare const spoon: {
     status(): Promise<{
         applied: boolean
         restorePending: boolean
-        legacyRestorePending: boolean
         hiddenClients: string[]
         fallbackSymbolAllowed: boolean | null
         noLive: NoLiveStatus

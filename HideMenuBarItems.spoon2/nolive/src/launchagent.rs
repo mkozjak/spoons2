@@ -1,4 +1,4 @@
-// Modified 2027-01-01 for HideProtectionIcon: report failure to stop.
+// Modified 2027-01-01 for HideMenuBarItems: report failure to stop.
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

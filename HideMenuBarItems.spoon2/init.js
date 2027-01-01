@@ -1,5 +1,5 @@
+// Keep the persisted key so an agent started before the rename can still be restored.
 const OWNERSHIP = "HideProtectionIcon.noLiveAgent"
-const LEGACY_BACKUPS = ["trackedItem", "visible", "hiddenActivities"]
 
 let queue = Promise.resolve()
 
@@ -7,16 +7,6 @@ function enqueue(operation) {
     const next = queue.then(operation)
     queue = next.catch(() => {})
     return next
-}
-
-function legacyRecoveryPending() {
-    return LEGACY_BACKUPS.some(key => hs.userdefaults.get("HideProtectionIcon." + key) != null)
-}
-
-function checkLegacyRecovery() {
-    if (legacyRecoveryPending()) {
-        throw new Error("Old HideProtectionIcon recovery data is pending. Run show() with the previous Spoon version before using NoLive.")
-    }
 }
 
 async function run(path, ...args) {
@@ -55,9 +45,6 @@ function checkPermissions(state) {
 }
 
 function daemonFlags() {
-    if (spoon.apps != null) {
-        throw new Error("NoLive monitors all Protection Override clients. Remove the old apps setting before starting.")
-    }
     if (!Array.isArray(spoon.exclude) ||
         spoon.exclude.some(value => typeof value !== "string" || !value.trim() ||
             value.startsWith("-") || value.includes("\0"))) {
@@ -69,7 +56,6 @@ function daemonFlags() {
 }
 
 async function start() {
-    checkLegacyRecovery()
     const path = spoon.noLivePath
     const flags = daemonFlags()
     const owner = hs.userdefaults.get(OWNERSHIP)
@@ -94,10 +80,7 @@ async function start() {
 
 async function stop(restore) {
     const owner = hs.userdefaults.get(OWNERSHIP)
-    if (!owner) {
-        if (restore) checkLegacyRecovery()
-        return
-    }
+    if (!owner) return
 
     if (!restore) {
         await run(owner.path, "stop")
@@ -109,7 +92,7 @@ async function stop(restore) {
 }
 
 function report(error) {
-    console.error("[HideProtectionIcon]", error.message)
+    console.error("[HideMenuBarItems]", error.message)
 }
 
 const spoon = {
@@ -148,13 +131,11 @@ const spoon = {
     status() {
         return enqueue(async () => {
             const owner = hs.userdefaults.get(OWNERSHIP)
-            const legacyPending = legacyRecoveryPending()
             const state = await readStatus(owner?.path ?? spoon.noLivePath)
             return {
                 applied: Boolean(owner && state.launchagent_running && state.allowlist_applied &&
                     state.clients.every(client => client.hidden)),
-                restorePending: Boolean(owner || legacyPending),
-                legacyRestorePending: legacyPending,
+                restorePending: Boolean(owner),
                 hiddenClients: state.clients.filter(client => client.hidden).map(client => client.id),
                 fallbackSymbolAllowed: state.controlcenter_access ? !state.allowlist_applied : null,
                 noLive: state

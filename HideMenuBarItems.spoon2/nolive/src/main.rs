@@ -1,4 +1,4 @@
-// Modified 2027-01-01 for HideProtectionIcon: app resolution and verified uninstall.
+// Modified 2027-01-01 for HideMenuBarItems: app resolution and verified uninstall.
 //! NoLive — Hide macOS 27.3+ Protection Override Live Activities and fallback
 //! menu bar indicator natively in Rust with a minimal Objective-C shim (zero Xcode).
 

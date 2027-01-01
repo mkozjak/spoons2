@@ -55,12 +55,8 @@ test("forwards configured flags and reuses an active agent", async () => {
     ])
 })
 
-test("blocks old recovery data and independently managed NoLive", async () => {
-    const { spoon, defaults, state, commands } = fixture()
-    defaults.set("HideProtectionIcon.trackedItem", {})
-    await assert.rejects(spoon.start(), /recovery data/)
-    assert.equal(commands.length, 0)
-    defaults.delete("HideProtectionIcon.trackedItem")
+test("leaves independently managed NoLive alone", async () => {
+    const { spoon, state, commands } = fixture()
     state.launchagent_installed = true
     await assert.rejects(spoon.start(), /separately managed/)
     await spoon.show()
