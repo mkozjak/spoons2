@@ -100,6 +100,10 @@ const spoon = {
             Number(spoon.commandScroll)
         ].map(String)
 
+        const repeatLeft = bindings.get("swipeLeft") === actions.nextTab
+        const repeatRight = bindings.get("swipeRight") === actions.previousTab
+        if (repeatLeft || repeatRight) args.push(String(Number(repeatLeft)), String(Number(repeatRight)))
+
         let pending = ""
         const task = hs.task.create(spoon.helperPath, args, (code, reason, error) => {
             if (detector !== task) return

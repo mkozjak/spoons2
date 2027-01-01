@@ -9,8 +9,9 @@
 | Three-finger swipe up | Cycle through the frontmost app's visible, standard, non-minimized windows. The cycle follows window ID order and wraps at the end. |
 | Three-finger click and swipe up | Invoke the frontmost app's enabled **Close Tab** menu item. You can release the click before swiping while keeping all three fingers on the trackpad. |
 
-Each gesture runs once per stroke. Lift your fingers and swipe again to advance
-to the next window. macOS can also handle a plain three-finger swipe. If Mission
+With the default tab bindings, pause briefly after a horizontal swipe, then swipe
+left or right again with the same three fingers still touching. Lift your fingers
+between window-cycling swipes. macOS can also handle a plain three-finger swipe. If Mission
 Control opens during the gesture, change its gesture in System Settings →
 Trackpad → More Gestures.
 

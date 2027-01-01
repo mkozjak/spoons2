@@ -38,6 +38,9 @@ typedef enum { Idle, Swipe, ClickSwipe, CommandSwipe, Finished } GestureState;
 static GestureState state;
 static double startedAt, strokeSeconds;
 static bool swallowClick;
+static bool repeatHorizontal, repeatArmed;
+static double repeatSince;
+static TrackpadPoint repeatPositions[3];
 static bool suppressStrokeScroll;
 static bool suppressScrollSequence;
 static bool commandScrollEnabled;
@@ -46,6 +49,7 @@ static CFMachPortRef tap;
 // Values are set once at startup, before callbacks start.
 static bool swipeEnabled, swipeUpEnabled, swipeLeftEnabled, swipeRightEnabled;
 static bool clickSwipeEnabled, consumeClick, consumeScroll;
+static bool repeatLeftEnabled, repeatRightEnabled;
 static double swipeSeconds, clickSwipeSeconds, minimumDistance, verticalRatio, clickFreshness;
 
 static double nowSeconds(void) {
@@ -59,6 +63,41 @@ static void beginGesture(GestureState gesture, double now) {
     startedAt = now;
     memcpy(startIDs, ids, sizeof startIDs);
     memcpy(startPositions, positions, sizeof startPositions);
+}
+
+static void settleHorizontal(double now) {
+    repeatArmed = false;
+    repeatSince = now;
+    memcpy(repeatPositions, positions, sizeof repeatPositions);
+}
+
+static const char *repeatSwipe(double now) {
+    bool still = true;
+    bool left = repeatLeftEnabled, right = repeatRightEnabled;
+    for (int i = 0; i < 3; ++i) {
+        float dx = positions[i].x - repeatPositions[i].x;
+        float dy = positions[i].y - repeatPositions[i].y;
+        double threshold = fmax(minimumDistance, verticalRatio * fabsf(dy));
+        double tolerance = fmin(0.01, minimumDistance / 8);
+        still = still && fabsf(dx) <= tolerance && fabsf(dy) <= tolerance;
+        left = left && -dx >= threshold;
+        right = right && dx >= threshold;
+    }
+
+    // Require a pause before rearming so one continuous swipe fires only once.
+    if (!repeatArmed) {
+        if (!still) settleHorizontal(now);
+        else if (now - repeatSince >= 0.15) repeatArmed = true;
+    }
+    if (repeatArmed) {
+        if (still) repeatSince = now;
+        else if (now - repeatSince > swipeSeconds) settleHorizontal(now);
+        else if (left || right) {
+            settleHorizontal(now);
+            return left ? "swipeLeft" : "swipeRight";
+        }
+    }
+    return NULL;
 }
 
 static void postCommandArrow(CGKeyCode key) {
@@ -102,6 +141,7 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
     if (device != touchDevice || active != fingerCount) {
         state = device == touchDevice && (active == 2 || active == 3) && active < fingerCount ? Finished : Idle;
         suppressStrokeScroll = false;
+        repeatHorizontal = false;
     }
     touchDevice = device;
     lastFrame = now;
@@ -113,6 +153,23 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
     if (active == 2 || active == 3) {
         memcpy(ids, frameIDs, active * sizeof ids[0]);
         memcpy(positions, framePositions, active * sizeof positions[0]);
+    }
+    if (repeatHorizontal) {
+        // Contact array order can change. Keep the repeat baseline indexed by ID.
+        for (int i = 0; i < 3; ++i) {
+            int j = i;
+            while (j < 3 && ids[j] != startIDs[i]) ++j;
+            if (j == 3) {
+                repeatHorizontal = false;
+                break;
+            }
+            TrackpadPoint point = positions[i];
+            positions[i] = positions[j];
+            positions[j] = point;
+            ids[j] = ids[i];
+            ids[i] = startIDs[i];
+        }
+        if (repeatHorizontal) eventName = repeatSwipe(now);
     }
     if (active == 2 && commandScrollEnabled && state != Finished) {
         CGEventFlags modifiers = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
@@ -158,6 +215,11 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
         else if (right) eventName = "swipeRight";
         if (eventName || arrow) {
             state = Finished;
+            repeatHorizontal = (left && repeatLeftEnabled) || (right && repeatRightEnabled);
+            if (repeatHorizontal) {
+                memcpy(startIDs, ids, sizeof startIDs);
+                settleHorizontal(now);
+            }
         }
     }
     pthread_mutex_unlock(&lock);
@@ -178,6 +240,7 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
         pthread_mutex_lock(&lock);
         state = Finished;
         swallowClick = false;
+        repeatHorizontal = false;
         suppressStrokeScroll = false;
         suppressScrollSequence = false;
         pthread_mutex_unlock(&lock);
@@ -212,6 +275,7 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
     }
 
     if (type == kCGEventLeftMouseDown) {
+        repeatHorizontal = false;
         double now = nowSeconds();
         bool candidate = fingerCount == 3 && now - lastFrame < clickFreshness && state != Finished;
         swallowClick = candidate && clickSwipeEnabled && consumeClick;
@@ -244,7 +308,7 @@ static double readPositive(const char *arg) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 13) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
+    if (argc != 13 && argc != 15) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
     swipeUpEnabled = strcmp(argv[1], "1") == 0;
     clickSwipeEnabled = strcmp(argv[2], "1") == 0;
     consumeClick = strcmp(argv[3], "1") == 0;
@@ -257,6 +321,8 @@ int main(int argc, char **argv) {
     swipeLeftEnabled = strcmp(argv[10], "1") == 0;
     swipeRightEnabled = strcmp(argv[11], "1") == 0;
     commandScrollEnabled = strcmp(argv[12], "1") == 0;
+    repeatLeftEnabled = swipeLeftEnabled && argc == 15 && strcmp(argv[13], "1") == 0;
+    repeatRightEnabled = swipeRightEnabled && argc == 15 && strcmp(argv[14], "1") == 0;
     swipeEnabled = swipeUpEnabled || swipeLeftEnabled || swipeRightEnabled;
     if (!swipeSeconds || !clickSwipeSeconds || !minimumDistance || minimumDistance > 1 ||
         !verticalRatio || !clickFreshness) return fail("Invalid gesture thresholds.");
