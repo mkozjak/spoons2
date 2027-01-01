@@ -1,10 +1,11 @@
 declare const spoon: {
+    helperPath: string
     apps: string[] | null
     restoreOnStop: boolean
     checkInterval: number
     start(): Promise<void>
     stop(): Promise<void>
-    shutdown(): void
+    shutdown(): Promise<void>
     toggle(): Promise<void>
     hide(): Promise<void>
     show(): Promise<void>

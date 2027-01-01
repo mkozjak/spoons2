@@ -10,15 +10,25 @@
 //      (isAllowed=false) and its own NSStatusItem VisibleCC Item-0 flag —
 //      hide the plain fallback symbol shown when the pill is gone.
 //
-// Hammerspoon 2 has no CFPreferences / private-API bindings, so the stores
-// are edited through /usr/bin/defaults (a separate process, so read-backs
-// see real on-disk state) and, for the Control Center allowlist, by parsing
-// and re-encoding the binary plist directly. No file is ever replaced
-// directly for the universalaccess / AXVisualSupportAgent domains.
+// Hammerspoon 2 JS has no CFPreferences / private-API bindings, so all
+// writes go through the native helper (helper.c, built with `make build`):
+// hidden clients via CFPreferences and the Control Center allowlist via
+// CFPropertyList + temp file + rename, so JS never hand-encodes a binary
+// plist for a persistent write (restore() still encodes the transient
+// pairs file fed to the helper). The JS bplist codec below is read-only
+// for persistent stores (parsing DisplayInUseState /
+// trackedApplications); the VisibleCC flag and the read-backs still use
+// /usr/bin/defaults, so a write is verified by a separate process. No
+// file is ever replaced directly for the universalaccess /
+// AXVisualSupportAgent domains. Write paths use strict reads (fail
+// closed); lenient reads are only for status(). Backups are cleared
+// only after the corresponding write succeeds, and BACKUP_APPLIED only
+// after a fully successful restore().
 //
 // The fallback symbol only drops when MenuBarAgent sees it go from allowed
 // to not allowed, so it is nudged (allowed -> not allowed, 1.5s apart) on
-// wake, agent restart and app launch, and re-checked periodically.
+// wake, agent restart and app launch, and re-checked on a 15s fast poll
+// plus a 60s thorough pass (strict DisplayInUseState rescan).
 
 const ACTIVITY_DOMAIN = "com.apple.universalaccess"
 const HIDDEN_KEY = "APIUsageLiveActivityHiddenClients"
@@ -40,6 +50,8 @@ let applying = false
 let restoring = false
 let nudging = false
 let checkTimer = null
+let thoroughTimer = null
+let checkPending = false
 let queue = Promise.resolve()
 let powerHandlers = null
 let appHandlers = null
@@ -106,10 +118,15 @@ function parseBinaryPlist(bytes) {
             if (view.getUint8(cursor - n) >= 0x80) v -= 256 ** n
             return v
         }
-        if (type === 0x3) { // real / date: low nibble + 1 bytes
-            const n = (marker & 0x0f) + 1
-            const v = n === 8 ? view.getFloat64(cursor, false) : n === 4 ? view.getFloat32(cursor, false) : 0
-            cursor += n
+        if (type === 0x2) { // real: 0x23 followed by an 8-byte double
+            const v = view.getFloat64(cursor, false)
+            cursor += 8
+            return v
+        }
+        if (type === 0x3) { // date: 0x33 followed by an 8-byte double
+            // (seconds since 2000-01-01); returns the numeric value.
+            const v = view.getFloat64(cursor, false)
+            cursor += 8
             return v
         }
         if (type === 0x4) { // data
@@ -190,7 +207,7 @@ function writeBinaryPlist(value) {
                 table[idx] = concat([new Uint8Array([0x10 | (n - 1)]), bytes])
             } else {
                 const buf = new ArrayBuffer(8); new DataView(buf).setFloat64(0, v, false)
-                table[idx] = concat([new Uint8Array([0x33]), new Uint8Array(buf)])
+                table[idx] = concat([new Uint8Array([0x23]), new Uint8Array(buf)])
             }
         } else if (typeof v === "string") {
             const ascii = /^[\x00-\x7f]*$/.test(v)
@@ -264,17 +281,19 @@ async function runDefaults(args) {
     return r.stdout
 }
 
-async function readHiddenClients() {
-    try {
-        const out = await runDefaults(["read", ACTIVITY_DOMAIN, HIDDEN_KEY])
-        return [...out.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\"))
-    } catch (e) { return [] }
+async function runHelper(args) {
+    const r = await hs.task.runAsync(spoon.helperPath, args)
+    if (r.exitCode !== 0) throw new Error("hide-protection-icon " + args.join(" ") + " exited " + r.exitCode + ": " + (r.stderr || "").trim())
+    return r.stdout
 }
 
-async function writeHiddenClients(list) {
-    await runDefaults(["write", ACTIVITY_DOMAIN, HIDDEN_KEY, "-array", ...list])
-    const now = await readHiddenClients()
-    if (!list.every(id => now.includes(id))) throw new Error("Hidden clients did not save: " + JSON.stringify(now))
+async function readHiddenClientsStrict() {
+    const out = await runDefaults(["read", ACTIVITY_DOMAIN, HIDDEN_KEY])
+    return [...out.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\"))
+}
+
+async function readHiddenClients() {
+    try { return await readHiddenClientsStrict() } catch (e) { return [] }
 }
 
 async function readPlistBytes(path) {
@@ -284,16 +303,13 @@ async function readPlistBytes(path) {
     })
 }
 
-async function getDisplayClients() {
-    let bytes
-    try { bytes = await readPlistBytes(universalaccessPlist()) } catch (e) { return [] }
-    if (!bytes || !(bytes instanceof Uint8Array) || bytes.length < 8) return []
-    let root
-    try { root = parseBinaryPlist(bytes) } catch (e) { return [] }
+async function getDisplayClientsStrict() {
+    const bytes = await readPlistBytes(universalaccessPlist())
+    if (!bytes || !(bytes instanceof Uint8Array) || bytes.length < 8) throw new Error("universalaccess plist missing or truncated")
+    const root = parseBinaryPlist(bytes)
     const state = root && root.DisplayInUseState
-    if (!(state instanceof Uint8Array)) return []
-    let record
-    try { record = parseBinaryPlist(state) } catch (e) { return [] }
+    if (!(state instanceof Uint8Array)) throw new Error("DisplayInUseState missing")
+    const record = parseBinaryPlist(state)
     const sources = []
     if (Array.isArray(record.clients)) sources.push(...record.clients.map(c => c && c.client))
     if (Array.isArray(record.usage)) sources.push(...record.usage.map(u => u && u.source))
@@ -308,6 +324,10 @@ async function getDisplayClients() {
         if (id && !seen.has(id)) { seen.add(id); ids.push(id) }
     }
     return ids
+}
+
+async function getDisplayClients() {
+    try { return await getDisplayClientsStrict() } catch (e) { return [] }
 }
 
 async function readVisibleFlag() {
@@ -327,38 +347,22 @@ async function writeVisibleFlag(value) {
     }
 }
 
-async function readTrackedEntries() {
-    let bytes
-    try { bytes = await readPlistBytes(controlCenterPlist()) } catch (e) { return [] }
-    if (!bytes || !(bytes instanceof Uint8Array) || bytes.length < 8) return []
-    let root
-    try { root = parseBinaryPlist(bytes) } catch (e) { return [] }
+async function readTrackedEntriesStrict() {
+    const bytes = await readPlistBytes(controlCenterPlist())
+    if (!bytes || !(bytes instanceof Uint8Array) || bytes.length < 8) throw new Error("Control Center plist missing or truncated")
+    const root = parseBinaryPlist(bytes)
     const raw = root && root[ITEMS_KEY]
     if (raw instanceof Uint8Array) {
         const entries = parseBinaryPlist(raw)
-        return Array.isArray(entries) ? entries : []
+        if (!Array.isArray(entries)) throw new Error("trackedApplications is not an array")
+        return entries
     }
     if (Array.isArray(raw)) return raw
-    return []
+    throw new Error("trackedApplications missing")
 }
 
-async function writeTrackedEntries(entries) {
-    let bytes
-    try { bytes = await readPlistBytes(controlCenterPlist()) } catch (e) { return false }
-    if (!bytes || !(bytes instanceof Uint8Array) || bytes.length < 8) return false
-    let root
-    try { root = parseBinaryPlist(bytes) } catch (e) { return false }
-    root[ITEMS_KEY] = writeBinaryPlist(entries)
-    const encoded = writeBinaryPlist(root)
-    const ok = await new Promise(resolve => {
-        try {
-            hs.fs.withFile(controlCenterPlist(), "w", f => { f.writeBytes(encoded); f.flush() })
-            resolve(true)
-        } catch (e) { resolve(false) }
-    })
-    if (!ok) return false
-    const now = await readTrackedEntries()
-    return JSON.stringify(now) === JSON.stringify(entries)
+async function readTrackedEntries() {
+    try { return await readTrackedEntriesStrict() } catch (e) { return [] }
 }
 
 function entryBundleID(key) {
@@ -403,30 +407,39 @@ function enqueue(fn) {
 }
 
 async function applyHidden(thorough) {
-    let clients = await getDisplayClients()
+    let clients = thorough ? await getDisplayClientsStrict() : await getDisplayClients()
     const self = (typeof hs.appinfo !== "undefined" && hs.appinfo.bundleIdentifier) || "org.hammerspoon.Hammerspoon2"
     if (!clients.includes(self)) clients.push(self)
     if (spoon.apps) clients = clients.filter(id => spoon.apps.includes(id))
     if (!clients.length) return false
-    const hidden = await readHiddenClients()
+    // Write paths are strict: a corrupt hidden-clients value fails closed
+    // instead of degrading to Hammerspoon-only. (thorough only widens the
+    // DisplayInUseState read; the hidden-clients read is strict either way.)
+    const hidden = await readHiddenClientsStrict()
     const missing = clients.filter(id => !hidden.includes(id))
     if (!missing.length) return false
-    const backup = hs.userdefaults.get(BACKUP_ACTIVITIES)
-    const merged = [...new Set([...(Array.isArray(backup) ? backup : []), ...missing])]
-    hs.userdefaults.set(BACKUP_ACTIVITIES, merged)
-    await writeHiddenClients([...new Set([...hidden, ...missing])])
+    // Record the backup incrementally, only for ids actually hidden, so a
+    // mid-loop helper failure never leaves a backup claiming clients that
+    // were not hidden. A pre-existing backup is preserved.
+    const prior = hs.userdefaults.get(BACKUP_ACTIVITIES)
+    const merged = [...new Set(Array.isArray(prior) ? prior : [])]
+    for (const id of missing) {
+        await runHelper(["hidden-add", ACTIVITY_DOMAIN, id])
+        if (!merged.includes(id)) merged.push(id)
+        hs.userdefaults.set(BACKUP_ACTIVITIES, [...merged])
+    }
+    log("applyHidden: hidden clients", JSON.stringify(missing))
     return true
 }
 
 async function applySymbol() {
     let changed = false
     const flag = await readVisibleFlag()
-    if (flag.exists && flag.value === false) return false
     if (flag.exists && hs.userdefaults.get(BACKUP_VISIBLE) === undefined) {
         hs.userdefaults.set(BACKUP_VISIBLE, flag.exists ? (flag.value ? "1" : "0") : "missing")
     }
     if (flag.exists && flag.value !== false) { await writeVisibleFlag(false); changed = true }
-    const entries = await readTrackedEntries()
+    const entries = await readTrackedEntriesStrict()
     if (entries.length % 2 !== 0) throw new Error("trackedApplications has odd length; leaving it alone")
     if (trackedIsAllowed(entries, AGENT_ID) !== false) {
         const pairs = []
@@ -436,7 +449,7 @@ async function applySymbol() {
         if (hs.userdefaults.get(BACKUP_ITEM) === undefined) {
             hs.userdefaults.set(BACKUP_ITEM, { existed: pairs.length > 0, pairs })
         }
-        await writeTrackedEntries(trackedWithAllowed(entries, AGENT_ID, false))
+        await runHelper(["set", controlCenterPlist(), AGENT_ID, "false"])
         changed = true
     }
     return changed
@@ -457,13 +470,13 @@ async function nudge() {
     if (nudging || restoring || !hs.userdefaults.get(BACKUP_APPLIED)) return
     nudging = true
     try {
-        const entries = await readTrackedEntries()
+        const entries = await readTrackedEntriesStrict()
         if (trackedIsAllowed(entries, AGENT_ID) === false) {
-            await writeTrackedEntries(trackedWithAllowed(entries, AGENT_ID, true))
+            await runHelper(["set", controlCenterPlist(), AGENT_ID, "true"])
             await delay(1.5)
-            const again = await readTrackedEntries()
+            const again = await readTrackedEntriesStrict()
             if (trackedIsAllowed(again, AGENT_ID) === true) {
-                await writeTrackedEntries(trackedWithAllowed(again, AGENT_ID, false))
+                await runHelper(["set", controlCenterPlist(), AGENT_ID, "false"])
             }
         }
     } catch (e) { warn("nudge failed:", e.message || e) }
@@ -476,29 +489,15 @@ async function restore() {
     try {
         const backup = hs.userdefaults.get(BACKUP_ITEM)
         if (backup) {
-            const entries = await readTrackedEntries()
-            if (entries.length % 2 === 0) {
-                let restored = [...entries]
-                restored = trackedWithAllowed(restored, AGENT_ID, true)
-                await writeTrackedEntries(restored)
-                await delay(1)
-                const current = await readTrackedEntries()
-                if (Array.isArray(backup.pairs)) {
-                    const out = [...current]
-                    let replaced = 0
-                    for (const [key, settings] of backup.pairs) {
-                        const idx = out.findIndex((v, i) => i % 2 === 0 && entryBundleID(v) === AGENT_ID)
-                        if (idx >= 0 && replaced < backup.pairs.length) {
-                            out[idx] = key; out[idx + 1] = settings; replaced++
-                        }
-                    }
-                    if (!backup.existed) {
-                        for (let i = out.length - 2; i >= 0; i -= 2) {
-                            if (entryBundleID(out[i]) === AGENT_ID) { out.splice(i, 2); break }
-                        }
-                    }
-                    await writeTrackedEntries(out)
-                }
+            await runHelper(["set", controlCenterPlist(), AGENT_ID, "true"])
+            await delay(1)
+            if (Array.isArray(backup.pairs) && backup.pairs.length) {
+                const tmpPath = controlCenterPlist() + ".pairs.tmp"
+                hs.fs.withFile(tmpPath, "w", f => { f.writeBytes(writeBinaryPlist(backup.pairs.flat())); f.flush() })
+                await runHelper(["restore", controlCenterPlist(), AGENT_ID, tmpPath])
+                await hs.task.runAsync("/bin/rm", [tmpPath]).catch(() => {})
+            } else if (!backup.existed) {
+                await runHelper(["remove", controlCenterPlist(), AGENT_ID])
             }
             hs.userdefaults.clear(BACKUP_ITEM)
         }
@@ -509,26 +508,33 @@ async function restore() {
         }
         const activities = hs.userdefaults.get(BACKUP_ACTIVITIES)
         if (Array.isArray(activities) && activities.length) {
-            const hidden = await readHiddenClients()
+            const hidden = await readHiddenClientsStrict()
             const toUnhide = activities.filter(id => hidden.includes(id))
-            if (toUnhide.length) await writeHiddenClients(hidden.filter(id => !toUnhide.includes(id)))
+            for (const id of toUnhide) await runHelper(["hidden-remove", ACTIVITY_DOMAIN, id])
             hs.userdefaults.clear(BACKUP_ACTIVITIES)
         }
+        hs.userdefaults.clear(BACKUP_APPLIED)
     } catch (e) { warn("restore failed:", e.message || e) }
-    finally { restoring = false; hs.userdefaults.clear(BACKUP_APPLIED) }
+    finally { restoring = false }
 }
 
-async function check() {
+async function check(thorough) {
+    if (checkPending) return
+    checkPending = true
     return enqueue(async () => {
-        if (!started || restoring) return
         try {
-            await applyHidden(true)
+            // Guard inside try: the finally below must always reset
+            // checkPending, otherwise a skipped check wedges all later ones.
+            if (!started || restoring) return
+            await applyHidden(thorough)
             await applySymbol()
         } catch (e) { warn("check failed:", e.message || e) }
+        finally { checkPending = false }
     })
 }
 
 const spoon = {
+    helperPath: __dirname + "/hide-protection-icon",
     apps: null,
     restoreOnStop: true,
     checkInterval: 15,
@@ -553,10 +559,11 @@ const spoon = {
         started = true
         await enqueue(apply)
         if (spoon.checkInterval > 0) {
-            checkTimer = hs.timer.doEvery(spoon.checkInterval, () => { check().catch(() => {}) })
+            checkTimer = hs.timer.doEvery(spoon.checkInterval, () => { check(false).catch(() => {}) })
+            thoroughTimer = hs.timer.doEvery(60, () => { check(true).catch(() => {}) })
         }
         try {
-            powerHandlers = { wake: () => { nudge().catch(() => {}) } }
+            powerHandlers = { wake: () => { enqueue(nudge).catch(() => {}) } }
             if (hs.power && typeof hs.power.on === "function") {
                 hs.power.on("screensDidWake", powerHandlers.wake)
                 hs.power.on("systemDidWake", powerHandlers.wake)
@@ -565,8 +572,11 @@ const spoon = {
         try {
             appHandlers = {
                 launch: app => {
-                    if (app && (app.bundleID === "com.apple.MenuBarAgent" || app.bundleID === AGENT_ID)) {
-                        nudge().catch(() => {})
+                    if (!app) return
+                    if (app.bundleID === "com.apple.MenuBarAgent" || app.bundleID === AGENT_ID) {
+                        enqueue(nudge).catch(() => {})
+                    } else {
+                        check(true).catch(() => {})
                     }
                 }
             }
@@ -580,6 +590,7 @@ const spoon = {
         if (!started) return
         started = false
         if (checkTimer) { checkTimer.stop(); checkTimer = null }
+        if (thoroughTimer) { thoroughTimer.stop(); thoroughTimer = null }
         try { if (hs.power && powerHandlers) { hs.power.off("screensDidWake", powerHandlers.wake); hs.power.off("systemDidWake", powerHandlers.wake) } } catch (e) {}
         try { if (hs.application && appHandlers) hs.application.off("didLaunch", appHandlers.launch) } catch (e) {}
         powerHandlers = null; appHandlers = null
@@ -588,7 +599,8 @@ const spoon = {
     },
 
     shutdown() {
-        if (started) this.stop().catch(e => warn("shutdown:", e.message || e))
+        if (started) return this.stop()
+        return Promise.resolve()
     },
 
     async toggle() {
@@ -606,6 +618,17 @@ const spoon = {
             fallbackSymbolAllowed: trackedIsAllowed(entries, AGENT_ID)
         }
     }
+}
+
+spoon._test = {
+    parseBinaryPlist,
+    writeBinaryPlist,
+    entryBundleID,
+    trackedIsAllowed,
+    trackedWithAllowed,
+    getDisplayClientsStrict,
+    readHiddenClientsStrict,
+    readTrackedEntriesStrict
 }
 
 module.exports = spoon
