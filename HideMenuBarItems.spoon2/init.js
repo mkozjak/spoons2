@@ -78,16 +78,23 @@ async function start() {
     await run(path, "install", ...flags)
 }
 
+function recoveryPath(owner) {
+    if (owner?.path.endsWith("/HideProtectionIcon.spoon2/NoLive.app/Contents/MacOS/nolive")) {
+        return spoon.noLivePath
+    }
+    return owner?.path ?? spoon.noLivePath
+}
+
 async function stop(restore) {
     const owner = hs.userdefaults.get(OWNERSHIP)
     if (!owner) return
 
     if (!restore) {
-        await run(owner.path, "stop")
+        await run(recoveryPath(owner), "stop")
         return
     }
 
-    await run(owner.path, "uninstall", ...owner.keepHidden)
+    await run(recoveryPath(owner), "uninstall", ...owner.keepHidden)
     hs.userdefaults.clear(OWNERSHIP)
 }
 
@@ -115,7 +122,7 @@ const spoon = {
     init() {},
     grant() {
         return enqueue(async () => {
-            const path = hs.userdefaults.get(OWNERSHIP)?.path ?? spoon.noLivePath
+            const path = recoveryPath(hs.userdefaults.get(OWNERSHIP))
             await run(path, "grant")
             checkPermissions(await readStatus(path))
         })
@@ -131,7 +138,7 @@ const spoon = {
     status() {
         return enqueue(async () => {
             const owner = hs.userdefaults.get(OWNERSHIP)
-            const state = await readStatus(owner?.path ?? spoon.noLivePath)
+            const state = await readStatus(recoveryPath(owner))
             return {
                 applied: Boolean(owner && state.launchagent_running && state.allowlist_applied &&
                     state.clients.every(client => client.hidden)),

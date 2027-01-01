@@ -125,3 +125,15 @@ test("pause and restart do not change which previously hidden clients are preser
     await spoon.show()
     assert.deepEqual(commands.at(-1).slice(1), ["uninstall", "com.example.preexisting"])
 })
+
+test("restores an agent from before the Spoon folder rename", async () => {
+    const { spoon, defaults, commands } = fixture()
+    defaults.set(key, {
+        path: "/spoons/HideProtectionIcon.spoon2/NoLive.app/Contents/MacOS/nolive",
+        flags: ["--exclude", "com.docker.docker"],
+        keepHidden: ["com.example.preexisting"]
+    })
+    await spoon.show()
+    assert.deepEqual(commands.at(-1), [spoon.noLivePath, "uninstall", "com.example.preexisting"])
+    assert.equal(defaults.has(key), false)
+})
