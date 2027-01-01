@@ -13,17 +13,9 @@
 // Hammerspoon 2 JS has no CFPreferences / private-API bindings, so all
 // writes go through the native helper (helper.c, built with `make build`):
 // hidden clients via CFPreferences and the Control Center allowlist via
-// CFPropertyList + temp file + rename, so JS never hand-encodes a binary
-// plist for a persistent write (restore() still encodes the transient
-// pairs file fed to the helper). The JS bplist codec below is read-only
-// for persistent stores (parsing DisplayInUseState /
-// trackedApplications); the VisibleCC flag and the read-backs still use
-// /usr/bin/defaults, so a write is verified by a separate process. No
-// file is ever replaced directly for the universalaccess /
-// AXVisualSupportAgent domains. Write paths use strict reads (fail
-// closed); lenient reads are only for status(). Backups are cleared
-// only after the corresponding write succeeds, and BACKUP_APPLIED only
-// after a fully successful restore().
+// CFPropertyList + temp file + rename. The helper also snapshots the native
+// Control Center pairs and reads back the typed preferences during restore.
+// The JS encoder is retained for backups recorded by older versions.
 //
 // The fallback symbol only drops when MenuBarAgent sees it go from allowed
 // to not allowed, so it is nudged (allowed -> not allowed, 1.5s apart) on
@@ -31,7 +23,6 @@
 // plus a 60s thorough pass (strict DisplayInUseState rescan).
 
 const ACTIVITY_DOMAIN = "com.apple.universalaccess"
-const HIDDEN_KEY = "APIUsageLiveActivityHiddenClients"
 const AGENT_ID = "com.apple.accessibility.AXVisualSupportAgent"
 const VISIBLE_KEY = "NSStatusItem VisibleCC Item-0"
 const ITEMS_KEY = "trackedApplications"
@@ -42,11 +33,10 @@ const CONTROL_CENTER_DOMAIN_PATH = "group.com.apple.controlcenter"
 // stores being edited, so a restore puts back exactly what was there.
 const BACKUP_VISIBLE = "HideProtectionIcon.visible"
 const BACKUP_ITEM = "HideProtectionIcon.trackedItem" // {existed, pairs}
-const BACKUP_ACTIVITIES = "HideProtectionIcon.hiddenActivities" // string[]
+const BACKUP_ACTIVITIES = "HideProtectionIcon.hiddenActivities"
 const BACKUP_APPLIED = "HideProtectionIcon.applied"
 
 let started = false
-let applying = false
 let restoring = false
 let nudging = false
 let checkTimer = null
@@ -110,7 +100,8 @@ function parseBinaryPlist(bytes) {
         cursor = offset
         const marker = view.getUint8(cursor++)
         const type = marker >> 4
-        if (type === 0x0) return marker === 0x0a // false / true
+        if (marker === 0x00) return null
+        if (marker === 0x08 || marker === 0x09) return marker === 0x09
         if (type === 0x1) { // int: low nibble + 1 bytes, signed big-endian
             const n = (marker & 0x0f) + 1
             let v = 0
@@ -192,7 +183,7 @@ function writeBinaryPlist(value) {
         const idx = table.length
         table.push(null)
         if (v === true || v === false) {
-            table[idx] = new Uint8Array([v ? 0x0a : 0x09])
+            table[idx] = new Uint8Array([v ? 0x09 : 0x08])
         } else if (v instanceof Uint8Array) {
             table[idx] = v.length < 15 ? concat([new Uint8Array([0x40 | v.length]), v])
                 : concat([new Uint8Array([0x4f, 0x11, (v.length >> 8) & 0xff, v.length & 0xff]), v])
@@ -275,12 +266,6 @@ function concat(parts) {
 
 // --- defaults / plist helpers -------------------------------------------
 
-async function runDefaults(args) {
-    const r = await hs.task.runAsync("/usr/bin/defaults", args)
-    if (r.exitCode !== 0) throw new Error("defaults " + args.join(" ") + " exited " + r.exitCode + ": " + (r.stderr || "").trim())
-    return r.stdout
-}
-
 async function runHelper(args) {
     const r = await hs.task.runAsync(spoon.helperPath, args)
     if (r.exitCode !== 0) throw new Error("hide-protection-icon " + args.join(" ") + " exited " + r.exitCode + ": " + (r.stderr || "").trim())
@@ -288,12 +273,15 @@ async function runHelper(args) {
 }
 
 async function readHiddenClientsStrict() {
-    const out = await runDefaults(["read", ACTIVITY_DOMAIN, HIDDEN_KEY])
-    return [...out.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\"))
+    const clients = JSON.parse(await runHelper(["hidden-read", ACTIVITY_DOMAIN]))
+    if (clients !== null && (!Array.isArray(clients) || !clients.every(id => typeof id === "string"))) {
+        throw new Error("Invalid hidden-client list")
+    }
+    return clients
 }
 
 async function readHiddenClients() {
-    try { return await readHiddenClientsStrict() } catch (e) { return [] }
+    try { return await readHiddenClientsStrict() ?? [] } catch (e) { return [] }
 }
 
 async function readPlistBytes(path) {
@@ -331,20 +319,14 @@ async function getDisplayClients() {
 }
 
 async function readVisibleFlag() {
-    try {
-        const out = await runDefaults(["read", AGENT_ID, VISIBLE_KEY])
-        const t = out.trim()
-        if (t === "true" || t === "false") return { exists: true, value: t === "true" }
-    } catch (e) { /* missing key */ }
-    return { exists: false, value: null }
+    const value = (await runHelper(["visible-read", AGENT_ID, VISIBLE_KEY])).trim()
+    if (!["true", "false", "missing"].includes(value)) throw new Error("Invalid visibility preference")
+    return value
 }
 
 async function writeVisibleFlag(value) {
-    if (value === null) {
-        try { await runDefaults(["delete", AGENT_ID, VISIBLE_KEY]) } catch (e) { /* already gone */ }
-    } else {
-        await runDefaults(["write", AGENT_ID, VISIBLE_KEY, "-bool", value ? "true" : "false"])
-    }
+    await runHelper(["visible-set", AGENT_ID, VISIBLE_KEY, value])
+    if (await readVisibleFlag() !== value) throw new Error("Visibility preference could not be verified")
 }
 
 async function readTrackedEntriesStrict() {
@@ -406,6 +388,22 @@ function enqueue(fn) {
     return run
 }
 
+function hasPendingRestore() {
+    return [BACKUP_ITEM, BACKUP_VISIBLE, BACKUP_ACTIVITIES].some(key => hs.userdefaults.get(key) !== undefined)
+}
+
+function readActivityBackup() {
+    const saved = hs.userdefaults.get(BACKUP_ACTIVITIES)
+    if (saved === undefined) return null
+    // Older versions saved the client IDs without recording key presence.
+    const backup = Array.isArray(saved) ? { ids: saved, initiallyMissing: false } : saved
+    if (typeof backup?.initiallyMissing !== "boolean" ||
+        !Array.isArray(backup.ids) || !backup.ids.every(id => typeof id === "string")) {
+        throw new Error("Invalid hidden-client backup")
+    }
+    return backup
+}
+
 async function applyHidden(thorough) {
     let clients = thorough ? await getDisplayClientsStrict() : await getDisplayClients()
     const self = (typeof hs.appinfo !== "undefined" && hs.appinfo.bundleIdentifier) || "org.hammerspoon.Hammerspoon2"
@@ -416,17 +414,18 @@ async function applyHidden(thorough) {
     // instead of degrading to Hammerspoon-only. (thorough only widens the
     // DisplayInUseState read; the hidden-clients read is strict either way.)
     const hidden = await readHiddenClientsStrict()
-    const missing = clients.filter(id => !hidden.includes(id))
+    const missing = clients.filter(id => !hidden?.includes(id))
     if (!missing.length) return false
-    // Record the backup incrementally, only for ids actually hidden, so a
-    // mid-loop helper failure never leaves a backup claiming clients that
-    // were not hidden. A pre-existing backup is preserved.
-    const prior = hs.userdefaults.get(BACKUP_ACTIVITIES)
-    const merged = [...new Set(Array.isArray(prior) ? prior : [])]
+    const prior = readActivityBackup()
+    const initiallyMissing = prior?.initiallyMissing ?? (hidden === null)
+    const recorded = new Set(prior?.ids)
     for (const id of missing) {
+        // The helper may commit the write and then fail before reporting it.
+        if (!recorded.has(id)) {
+            recorded.add(id)
+            hs.userdefaults.set(BACKUP_ACTIVITIES, { ids: [...recorded], initiallyMissing })
+        }
         await runHelper(["hidden-add", ACTIVITY_DOMAIN, id])
-        if (!merged.includes(id)) merged.push(id)
-        hs.userdefaults.set(BACKUP_ACTIVITIES, [...merged])
     }
     log("applyHidden: hidden clients", JSON.stringify(missing))
     return true
@@ -435,20 +434,17 @@ async function applyHidden(thorough) {
 async function applySymbol() {
     let changed = false
     const flag = await readVisibleFlag()
-    if (flag.exists && hs.userdefaults.get(BACKUP_VISIBLE) === undefined) {
-        hs.userdefaults.set(BACKUP_VISIBLE, flag.exists ? (flag.value ? "1" : "0") : "missing")
-    }
-    if (flag.exists && flag.value !== false) { await writeVisibleFlag(false); changed = true }
     const entries = await readTrackedEntriesStrict()
     if (entries.length % 2 !== 0) throw new Error("trackedApplications has odd length; leaving it alone")
+    if (flag === "true") {
+        if (hs.userdefaults.get(BACKUP_VISIBLE) === undefined) {
+            hs.userdefaults.set(BACKUP_VISIBLE, "1")
+        }
+        await writeVisibleFlag("false")
+        changed = true
+    }
     if (trackedIsAllowed(entries, AGENT_ID) !== false) {
-        const pairs = []
-        for (let i = 0; i + 1 < entries.length; i += 2) {
-            if (entryBundleID(entries[i]) === AGENT_ID) pairs.push([entries[i], entries[i + 1]])
-        }
-        if (hs.userdefaults.get(BACKUP_ITEM) === undefined) {
-            hs.userdefaults.set(BACKUP_ITEM, { existed: pairs.length > 0, pairs })
-        }
+        await saveTrackedBackup()
         await runHelper(["set", controlCenterPlist(), AGENT_ID, "false"])
         changed = true
     }
@@ -457,21 +453,20 @@ async function applySymbol() {
 
 async function apply() {
     if (restoring) return
-    applying = true
     try {
         await applyHidden(false)
         await applySymbol()
         hs.userdefaults.set(BACKUP_APPLIED, true)
     } catch (e) { warn("apply failed:", e.message || e) }
-    finally { applying = false }
 }
 
 async function nudge() {
-    if (nudging || restoring || !hs.userdefaults.get(BACKUP_APPLIED)) return
+    if (!started || nudging || restoring || !hs.userdefaults.get(BACKUP_APPLIED)) return
     nudging = true
     try {
         const entries = await readTrackedEntriesStrict()
         if (trackedIsAllowed(entries, AGENT_ID) === false) {
+            await saveTrackedBackup()
             await runHelper(["set", controlCenterPlist(), AGENT_ID, "true"])
             await delay(1.5)
             const again = await readTrackedEntriesStrict()
@@ -483,39 +478,108 @@ async function nudge() {
     finally { nudging = false }
 }
 
-async function restore() {
-    if (restoring) return
-    restoring = true
+function snapshotBytes(snapshot) {
+    if (typeof snapshot !== "string" || !snapshot.startsWith("62706c6973743030") ||
+        snapshot.length < 82 || snapshot.length % 2 !== 0 || /[^0-9a-f]/.test(snapshot)) {
+        throw new Error("Invalid Control Center snapshot")
+    }
+    return Uint8Array.from(snapshot.match(/../g), pair => parseInt(pair, 16))
+}
+
+async function saveTrackedBackup() {
+    if (hs.userdefaults.get(BACKUP_ITEM) !== undefined) return
+    const snapshot = (await runHelper(["snapshot", controlCenterPlist(), AGENT_ID])).trim()
+    snapshotBytes(snapshot)
+    hs.userdefaults.set(BACKUP_ITEM, { snapshot })
+}
+
+async function restoreTracked() {
+    const backup = hs.userdefaults.get(BACKUP_ITEM)
+    if (backup === undefined) return
+    let bytes
+    if (backup?.snapshot !== undefined) {
+        bytes = snapshotBytes(backup.snapshot)
+    } else if (backup?.existed === true && Array.isArray(backup.pairs) &&
+        backup.pairs.length && backup.pairs.every(pair => Array.isArray(pair) && pair.length === 2)) {
+        bytes = writeBinaryPlist(backup.pairs.flat())
+    } else if (backup?.existed === false && Array.isArray(backup.pairs) && backup.pairs.length === 0) {
+        bytes = writeBinaryPlist([])
+    } else {
+        throw new Error("Invalid Control Center backup")
+    }
+
+    const temp = await hs.task.runAsync("/usr/bin/mktemp", ["-t", "HideProtectionIcon"])
+    if (temp.exitCode !== 0 || !temp.stdout.trimEnd().startsWith("/")) {
+        throw new Error("Could not create temporary file for Control Center restore")
+    }
+    const path = temp.stdout.trimEnd()
+    const args = [controlCenterPlist(), AGENT_ID, path]
     try {
-        const backup = hs.userdefaults.get(BACKUP_ITEM)
-        if (backup) {
+        await hs.fs.withFile(path, "w", f => { f.writeBytes(bytes); f.flush() })
+        const matches = (await runHelper(["matches", ...args])).trim()
+        if (matches === "false") {
+            // Let the menu bar notice the item becoming allowed again.
             await runHelper(["set", controlCenterPlist(), AGENT_ID, "true"])
             await delay(1)
-            if (Array.isArray(backup.pairs) && backup.pairs.length) {
-                const tmpPath = controlCenterPlist() + ".pairs.tmp"
-                hs.fs.withFile(tmpPath, "w", f => { f.writeBytes(writeBinaryPlist(backup.pairs.flat())); f.flush() })
-                await runHelper(["restore", controlCenterPlist(), AGENT_ID, tmpPath])
-                await hs.task.runAsync("/bin/rm", [tmpPath]).catch(() => {})
-            } else if (!backup.existed) {
-                await runHelper(["remove", controlCenterPlist(), AGENT_ID])
-            }
-            hs.userdefaults.clear(BACKUP_ITEM)
+            await runHelper(["restore", ...args])
+        } else if (matches !== "true") {
+            throw new Error("Could not compare the Control Center backup")
         }
-        const visibleBackup = hs.userdefaults.get(BACKUP_VISIBLE)
-        if (visibleBackup !== undefined) {
-            await writeVisibleFlag(visibleBackup === "missing" ? null : visibleBackup === "1")
-            hs.userdefaults.clear(BACKUP_VISIBLE)
+        if ((await runHelper(["matches", ...args])).trim() !== "true") {
+            throw new Error("Control Center restore could not be verified")
         }
-        const activities = hs.userdefaults.get(BACKUP_ACTIVITIES)
-        if (Array.isArray(activities) && activities.length) {
-            const hidden = await readHiddenClientsStrict()
-            const toUnhide = activities.filter(id => hidden.includes(id))
-            for (const id of toUnhide) await runHelper(["hidden-remove", ACTIVITY_DOMAIN, id])
-            hs.userdefaults.clear(BACKUP_ACTIVITIES)
+        hs.userdefaults.clear(BACKUP_ITEM)
+    } finally {
+        await hs.task.runAsync("/bin/rm", [path]).catch(() => {})
+    }
+}
+
+async function restoreVisible() {
+    const backup = hs.userdefaults.get(BACKUP_VISIBLE)
+    if (backup === undefined) return
+    const values = new Map([["1", "true"], ["0", "false"], ["missing", "missing"]])
+    if (!values.has(backup)) throw new Error("Invalid visibility backup")
+    const value = values.get(backup)
+    if (await readVisibleFlag() !== value) await writeVisibleFlag(value)
+    hs.userdefaults.clear(BACKUP_VISIBLE)
+}
+
+async function restoreActivities() {
+    const backup = readActivityBackup()
+    if (!backup) return
+    const hidden = await readHiddenClientsStrict()
+    let removalError
+    for (const id of backup.ids.filter(id => hidden?.includes(id))) {
+        try {
+            await runHelper(["hidden-remove", ACTIVITY_DOMAIN, id])
+        } catch (error) {
+            removalError ??= error
         }
+    }
+    let current = await readHiddenClientsStrict()
+    if (backup.initiallyMissing && current?.length === 0) {
+        await runHelper(["hidden-clear-empty", ACTIVITY_DOMAIN])
+        current = await readHiddenClientsStrict()
+        if (current?.length === 0) throw new Error("Could not remove the temporary Live Activity preference")
+    }
+    if (backup.ids.some(id => current?.includes(id))) {
+        throw removalError ?? new Error("Live Activity restore could not be verified")
+    }
+    hs.userdefaults.clear(BACKUP_ACTIVITIES)
+}
+
+async function restore() {
+    restoring = true
+    try {
+        const failures = []
+        for (const operation of [restoreTracked, restoreVisible, restoreActivities]) {
+            try { await operation() } catch (error) { failures.push(error.message || String(error)) }
+        }
+        if (failures.length) throw new Error("Restore incomplete: " + failures.join(". "))
         hs.userdefaults.clear(BACKUP_APPLIED)
-    } catch (e) { warn("restore failed:", e.message || e) }
-    finally { restoring = false }
+    } finally {
+        restoring = false
+    }
 }
 
 async function check(thorough) {
@@ -533,6 +597,52 @@ async function check(thorough) {
     })
 }
 
+async function startMonitoring() {
+    if (started) return
+    started = true
+    await apply()
+    if (spoon.checkInterval > 0) {
+        checkTimer = hs.timer.doEvery(spoon.checkInterval, () => { check(false).catch(() => {}) })
+        thoroughTimer = hs.timer.doEvery(60, () => { check(true).catch(() => {}) })
+    }
+    try {
+        powerHandlers = { wake: () => { enqueue(nudge).catch(() => {}) } }
+        if (hs.power && typeof hs.power.on === "function") {
+            hs.power.on("screensDidWake", powerHandlers.wake)
+            hs.power.on("systemDidWake", powerHandlers.wake)
+        }
+    } catch (e) {}
+    try {
+        appHandlers = {
+            launch: app => {
+                if (!app) return
+                if (app.bundleID === "com.apple.MenuBarAgent" || app.bundleID === AGENT_ID) {
+                    enqueue(nudge).catch(() => {})
+                } else {
+                    check(true).catch(() => {})
+                }
+            }
+        }
+        if (hs.application && typeof hs.application.on === "function") {
+            hs.application.on("didLaunch", appHandlers.launch)
+        }
+    } catch (e) {}
+}
+
+function stopMonitoring() {
+    started = false
+    if (checkTimer) { checkTimer.stop(); checkTimer = null }
+    if (thoroughTimer) { thoroughTimer.stop(); thoroughTimer = null }
+    try { if (hs.power && powerHandlers) { hs.power.off("screensDidWake", powerHandlers.wake); hs.power.off("systemDidWake", powerHandlers.wake) } } catch (e) {}
+    try { if (hs.application && appHandlers) hs.application.off("didLaunch", appHandlers.launch) } catch (e) {}
+    powerHandlers = null; appHandlers = null
+}
+
+function showAndStopMonitoring() {
+    stopMonitoring()
+    return restore()
+}
+
 const spoon = {
     helperPath: __dirname + "/hide-protection-icon",
     apps: null,
@@ -540,9 +650,9 @@ const spoon = {
     checkInterval: 15,
 
     bindings: {
-        toggle: { pressed: () => spoon.toggle(), message: "Toggle Protection Override icon" },
+        toggle: { pressed: () => spoon.toggle().catch(error => warn(error.message)), message: "Toggle Protection Override icon" },
         hide: { pressed: () => spoon.hide(), message: "Hide Protection Override icon" },
-        show: { pressed: () => spoon.show(), message: "Show Protection Override icon" }
+        show: { pressed: () => spoon.show().catch(error => warn(error.message)), message: "Show Protection Override icon" }
     },
     defaultHotkeys: {
         toggle: [["cmd", "alt"], "p"],
@@ -554,66 +664,29 @@ const spoon = {
         log("initialized (v" + (this.version || "?") + ")")
     },
 
-    async start() {
-        if (started) return
-        started = true
-        await enqueue(apply)
-        if (spoon.checkInterval > 0) {
-            checkTimer = hs.timer.doEvery(spoon.checkInterval, () => { check(false).catch(() => {}) })
-            thoroughTimer = hs.timer.doEvery(60, () => { check(true).catch(() => {}) })
-        }
-        try {
-            powerHandlers = { wake: () => { enqueue(nudge).catch(() => {}) } }
-            if (hs.power && typeof hs.power.on === "function") {
-                hs.power.on("screensDidWake", powerHandlers.wake)
-                hs.power.on("systemDidWake", powerHandlers.wake)
-            }
-        } catch (e) {}
-        try {
-            appHandlers = {
-                launch: app => {
-                    if (!app) return
-                    if (app.bundleID === "com.apple.MenuBarAgent" || app.bundleID === AGENT_ID) {
-                        enqueue(nudge).catch(() => {})
-                    } else {
-                        check(true).catch(() => {})
-                    }
-                }
-            }
-            if (hs.application && typeof hs.application.on === "function") {
-                hs.application.on("didLaunch", appHandlers.launch)
-            }
-        } catch (e) {}
+    start() { return enqueue(startMonitoring) },
+    stop() {
+        return enqueue(() => {
+            stopMonitoring()
+            if (spoon.restoreOnStop) return restore()
+            hs.userdefaults.clear(BACKUP_APPLIED)
+        })
     },
-
-    async stop() {
-        if (!started) return
-        started = false
-        if (checkTimer) { checkTimer.stop(); checkTimer = null }
-        if (thoroughTimer) { thoroughTimer.stop(); thoroughTimer = null }
-        try { if (hs.power && powerHandlers) { hs.power.off("screensDidWake", powerHandlers.wake); hs.power.off("systemDidWake", powerHandlers.wake) } } catch (e) {}
-        try { if (hs.application && appHandlers) hs.application.off("didLaunch", appHandlers.launch) } catch (e) {}
-        powerHandlers = null; appHandlers = null
-        if (spoon.restoreOnStop) await enqueue(restore)
-        else hs.userdefaults.clear(BACKUP_APPLIED)
+    shutdown() { return this.stop() },
+    toggle() {
+        return enqueue(() => {
+            if (hs.userdefaults.get(BACKUP_APPLIED) || hasPendingRestore()) return showAndStopMonitoring()
+            return apply()
+        })
     },
-
-    shutdown() {
-        if (started) return this.stop()
-        return Promise.resolve()
-    },
-
-    async toggle() {
-        if (hs.userdefaults.get(BACKUP_APPLIED) && !restoring) return enqueue(restore)
-        return enqueue(apply).then(() => hs.userdefaults.set(BACKUP_APPLIED, true))
-    },
-    async hide() { await enqueue(apply); hs.userdefaults.set(BACKUP_APPLIED, true) },
-    async show() { await enqueue(restore) },
+    hide() { return enqueue(apply) },
+    show() { return enqueue(showAndStopMonitoring) },
     async status() {
         const hidden = await readHiddenClients()
         const entries = await readTrackedEntries()
         return {
             applied: !!hs.userdefaults.get(BACKUP_APPLIED),
+            restorePending: hasPendingRestore(),
             hiddenClients: hidden,
             fallbackSymbolAllowed: trackedIsAllowed(entries, AGENT_ID)
         }

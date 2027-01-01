@@ -11,6 +11,7 @@ declare const spoon: {
     show(): Promise<void>
     status(): Promise<{
         applied: boolean
+        restorePending: boolean
         hiddenClients: string[]
         fallbackSymbolAllowed: boolean | null
     }>

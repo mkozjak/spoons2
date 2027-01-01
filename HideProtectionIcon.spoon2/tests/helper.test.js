@@ -83,14 +83,24 @@ test("helper restore replaces every duplicate pair 1:1", { skip: !CC }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hpi-"))
     const file = path.join(dir, "cc.plist")
     const pairsFile = path.join(dir, "pairs.plist")
-    fs.writeFileSync(file, fixture(DUP_ENTRIES))
+    const datedSetting = { ...DUP_ENTRIES[3], savedAt: new Date("2025-01-01T00:00:00Z") }
+    const entries = [
+        DUP_ENTRIES[2], datedSetting,
+        DUP_ENTRIES[0], DUP_ENTRIES[1],
+        DUP_ENTRIES[4], DUP_ENTRIES[5],
+    ]
+    fs.writeFileSync(file, fixture(entries))
+    const snapshot = () => execFileSync(helper, ["snapshot", file, AGENT_ID], { encoding: "utf8" })
+    const originalPairs = snapshot()
+    fs.writeFileSync(pairsFile, Buffer.from(originalPairs, "hex"))
     execFileSync(helper, ["set", file, AGENT_ID, "false"])
-    fs.writeFileSync(pairsFile, writeBinaryPlist([
-        { bundle: { _0: AGENT_ID } }, { isAllowed: true, tag: "first" },
-        { bundle: { _0: AGENT_ID } }, { isAllowed: false, tag: "second" },
-    ]))
+    const matches = () => execFileSync(helper, ["matches", file, AGENT_ID, pairsFile], { encoding: "utf8" }).trim()
+    assert.equal(matches(), "false")
     execFileSync(helper, ["restore", file, AGENT_ID, pairsFile])
-    assert.deepEqual(readEntries(file), DUP_ENTRIES)
+    assert.equal(matches(), "true")
+    assert.equal(snapshot(), originalPairs)
+    assert.deepEqual(readEntries(file).filter((_, index) => index % 2 === 0),
+        entries.filter((_, index) => index % 2 === 0))
 })
 
 test("helper set inserts a new pair at the front when absent", { skip: !CC }, () => {
@@ -143,4 +153,17 @@ test("helper hidden-add / hidden-remove exit 0", { skip: !CC }, () => {
     execFileSync(helper, ["hidden-add", "com.apple.universalaccess", "com.example.App"])
     execFileSync(helper, ["hidden-remove", "com.apple.universalaccess", "com.example.App"])
     assert.deepEqual(readEntries(file), SINGLE_ENTRIES)
+})
+
+test("helper reads a typed client list and rejects malformed values", { skip: !CC }, () => {
+    const helper = buildHelper()
+    const file = path.join(path.dirname(helper), "preferences.plist")
+    const env = { ...process.env, HPI_TEST_PREFERENCES: file }
+    const read = () => execFileSync(helper, ["hidden-read", "com.apple.universalaccess"], { env, stdio: "pipe" })
+    const ids = ["com.example.Plain", '/path/with a "quote" and \\ slash\n']
+    assert.equal(JSON.parse(read()), null)
+    fs.writeFileSync(file, writeBinaryPlist(ids))
+    assert.deepEqual(JSON.parse(read()), ids)
+    fs.writeFileSync(file, writeBinaryPlist(["com.example.Plain", true]))
+    assert.throws(read)
 })

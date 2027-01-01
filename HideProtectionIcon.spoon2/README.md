@@ -18,18 +18,15 @@ Build the native helper first (on the Mac that runs Hammerspoon 2):
 cd HideProtectionIcon.spoon2 && make build
 ```
 
-All plist writes go through `helper.c` (CoreFoundation `CFPropertyList` /
-`CFPreferences`, temp file + rename, preserving the file's mode and
-ownership). The helper verifies each write by re-reading the file and
-comparing the parsed entries before reporting success. The JS side only
-parses for reads, and write paths use strict (fail-closed) reads; lenient
-reads are only for `spoon.status()`.
-Then add this to your Hammerspoon 2 `init.js` and reload the config:
+The helper uses CoreFoundation to read and write the preferences and to
+snapshot the Control Center entries in their original plist types. The
+spoon records recovery data in Hammerspoon preferences before making changes.
+For a manual test, load the spoon with monitoring off:
 
 ```js
 hs.spoons.use("HideProtectionIcon", {
     path: "/absolute/path/to/HideProtectionIcon.spoon2",
-    start: true
+    start: false
 }).catch(error => console.error(error.message))
 ```
 
@@ -45,9 +42,13 @@ The Spoon re-checks on a 15-second fast poll plus a 60-second thorough
 pass (strict `DisplayInUseState` rescan; set `checkInterval` to `0` to
 disable both), and nudges the fallback symbol on wake and on MenuBarAgent / agent launch,
 since it only drops when MenuBarAgent sees it go from allowed to not allowed.
-Stopping the Spoon restores the previous values unless `restoreOnStop` is
-disabled. Use `spoon.status()` from the Hammerspoon console to inspect the
-current state.
+Use `hs.spoons.HideProtectionIcon.hide()` for a one-time test.
+`show()` stops monitoring and verifies the restore before clearing its
+backups. If a preference cannot be restored, `show()` rejects and keeps
+the backup for that preference so it can be retried. Run `show()` before
+removing the spoon. The `restorePending` field from `status()` indicates
+that recovery records are still present. Stopping or shutting down also attempts restore
+when `restoreOnStop` is enabled. Rebuild the helper when updating.
 
 ## Policy
 

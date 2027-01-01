@@ -6,6 +6,7 @@ const HOME = "/home/test"
 const UA_PLIST = HOME + "/Library/Preferences/com.apple.universalaccess.plist"
 const CC_PLIST = HOME + "/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist"
 const AGENT_ID = "com.apple.accessibility.AXVisualSupportAgent"
+const HIDDEN_STORE_KEY = "com.apple.universalaccess:\u0000APIUsageLiveActivityHiddenClients"
 
 function makeHs() {
     const files = new Map()
@@ -49,59 +50,55 @@ function makeHs() {
                         files.set(a, spoon._test.writeBinaryPlist(root))
                         return { exitCode: 0, stdout: "", stderr: "" }
                     }
-                    if (mode === "restore") {
-                        const pairs = spoon._test.parseBinaryPlist(files.get(args[3]))
-                        const root = spoon._test.parseBinaryPlist(files.get(a))
-                        let entries = spoon._test.parseBinaryPlist(root.trackedApplications)
-                        const out = []
-                        let pi = 0
-                        let found = false
-                        for (let i = 0; i + 1 < entries.length; i += 2) {
-                            if (spoon._test.entryBundleID(entries[i]) === b) {
-                                if (!found) { found = true; for (; pi + 1 < pairs.length; pi += 2) out.push(pairs[pi], pairs[pi + 1]) }
-                            } else out.push(entries[i], entries[i + 1])
-                        }
-                        if (!found) for (let i = pairs.length - 2; i >= 0; i -= 2) out.unshift(pairs[i], pairs[i + 1])
-                        root.trackedApplications = spoon._test.writeBinaryPlist(out)
-                        files.set(a, spoon._test.writeBinaryPlist(root))
-                        return { exitCode: 0, stdout: "", stderr: "" }
-                    }
-                    if (mode === "remove") {
+                    if (["snapshot", "matches", "restore"].includes(mode)) {
                         const root = spoon._test.parseBinaryPlist(files.get(a))
                         const entries = spoon._test.parseBinaryPlist(root.trackedApplications)
+                        const current = []
+                        for (let i = 0; i < entries.length; i += 2) {
+                            if (spoon._test.entryBundleID(entries[i]) === b) current.push(entries[i], entries[i + 1])
+                        }
+                        if (mode === "snapshot") {
+                            return { exitCode: 0, stdout: Buffer.from(spoon._test.writeBinaryPlist(current)).toString("hex") }
+                        }
+                        const pairs = spoon._test.parseBinaryPlist(files.get(args[3]))
+                        if (mode === "matches") {
+                            return { exitCode: 0, stdout: String(JSON.stringify(current) === JSON.stringify(pairs)) }
+                        }
                         const out = []
-                        for (let i = 0; i + 1 < entries.length; i += 2)
-                            if (spoon._test.entryBundleID(entries[i]) !== b) out.push(entries[i], entries[i + 1])
+                        let pi = 0
+                        for (let i = 0; i + 1 < entries.length; i += 2) {
+                            if (spoon._test.entryBundleID(entries[i]) === b) {
+                                if (pi < pairs.length) out.push(pairs[pi++], pairs[pi++])
+                            } else out.push(entries[i], entries[i + 1])
+                        }
+                        out.push(...pairs.slice(pi))
                         root.trackedApplications = spoon._test.writeBinaryPlist(out)
                         files.set(a, spoon._test.writeBinaryPlist(root))
                         return { exitCode: 0, stdout: "", stderr: "" }
                     }
-                    if (mode === "hidden-add" || mode === "hidden-remove") {
-                        const arr = defaultsStore.get(a + ":\u0000APIUsageLiveActivityHiddenClients") || []
+                    if (mode.startsWith("hidden-")) {
+                        const current = defaultsStore.get(HIDDEN_STORE_KEY)
+                        if (mode === "hidden-read") return { exitCode: 0, stdout: JSON.stringify(current ?? null) }
+                        if (mode === "hidden-clear-empty") {
+                            if (current?.length === 0) defaultsStore.delete(HIDDEN_STORE_KEY)
+                            return { exitCode: 0, stdout: "" }
+                        }
+                        const arr = current ?? []
                         const next = mode === "hidden-add" ? [...new Set([...arr, b])] : arr.filter(x => x !== b)
-                        defaultsStore.set(a + ":\u0000APIUsageLiveActivityHiddenClients", next)
+                        defaultsStore.set(HIDDEN_STORE_KEY, next)
                         return { exitCode: 0, stdout: "", stderr: "" }
                     }
-                    return { exitCode: 0, stdout: "", stderr: "" }
-                }
-                if (path === "/usr/bin/defaults") {
-                    const [op, domain, key, kind, ...rest] = args
-                    const storeKey = domain + ":\u0000" + key
-                    if (op === "read") {
-                        const v = defaultsStore.get(storeKey)
-                        if (v === undefined) return { exitCode: 1, stdout: "", stderr: "not found" }
-                        return { exitCode: 0, stdout: Array.isArray(v) ? "( " + v.map(x => `"${x}"`).join(", ") + " )" : v, stderr: "" }
+                    if (mode === "visible-read" || mode === "visible-set") {
+                        const key = a + ":\u0000" + b
+                        if (mode === "visible-read") return { exitCode: 0, stdout: defaultsStore.get(key) ?? "missing" }
+                        if (args[3] === "missing") defaultsStore.delete(key)
+                        else defaultsStore.set(key, args[3])
+                        return { exitCode: 0, stdout: "" }
                     }
-                    if (op === "write") {
-                        if (kind === "-array") defaultsStore.set(storeKey, rest)
-                        else defaultsStore.set(storeKey, rest[0])
-                        return { exitCode: 0, stdout: "", stderr: "" }
-                    }
-                    if (op === "delete") { defaultsStore.delete(storeKey); return { exitCode: 0, stdout: "", stderr: "" } }
-                    return { exitCode: 0, stdout: "", stderr: "" }
                 }
+                if (path === "/usr/bin/mktemp") return { exitCode: 0, stdout: "/tmp/HideProtectionIcon.test\n" }
                 if (path === "/bin/rm") { files.delete(args[0]); return { exitCode: 0, stdout: "", stderr: "" } }
-                return { exitCode: 0, stdout: "", stderr: "" }
+                throw new Error("Unexpected task: " + path + " " + args[0])
             }
         },
         userdefaults: {
@@ -131,14 +128,11 @@ function makeHs() {
         { bundle: { _0: AGENT_ID } }, { isAllowed: true }
     ]) }
     files.set(CC_PLIST, spoon._test.writeBinaryPlist(ccRoot))
-    defaultsStore.set("com.apple.universalaccess:\u0000APIUsageLiveActivityHiddenClients", [])
+    defaultsStore.set(HIDDEN_STORE_KEY, [])
     defaultsStore.set(AGENT_ID + ":\u0000NSStatusItem VisibleCC Item-0", "true")
     return { hs, files, defaultsStore, userdefaults, powerHandlers, appHandlers, helperCalls }
 }
 
-function entriesOf(env) {
-    return env.spoon ? env.spoon : null
-}
 function readEntries(env) {
     return env._spoon._test.parseBinaryPlist(
         env._spoon._test.parseBinaryPlist(env.files.get(CC_PLIST)).trackedApplications)
@@ -150,7 +144,7 @@ function isAllowed(env, id) {
     return null
 }
 function hidden(env) {
-    return env.defaultsStore.get("com.apple.universalaccess:\u0000APIUsageLiveActivityHiddenClients") || []
+    return env.defaultsStore.get(HIDDEN_STORE_KEY) || []
 }
 
 test("start hides the fallback symbol and hidden clients via the helper", async () => {
@@ -248,7 +242,7 @@ test("checkPending resets after a check skipped while stopped", async () => {
     assert.ok(hidden(env).includes("com.example.NewApp"))
 })
 
-test("failed restore keeps BACKUP_APPLIED so it can be retried", async () => {
+test("failed tracked restore keeps its backup and restores the other preferences", async () => {
     const env = makeHs()
     env._spoon = require("../init.js")
     await env._spoon.start()
@@ -261,13 +255,95 @@ test("failed restore keeps BACKUP_APPLIED so it can be retried", async () => {
         }
         return orig(p, args)
     }
-    await env._spoon.show()
+    await assert.rejects(env._spoon.show(), /Restore incomplete:.*restore.*boom/)
     assert.equal(env.userdefaults.get("HideProtectionIcon.applied"), true)
     assert.notEqual(env.userdefaults.get("HideProtectionIcon.trackedItem"), undefined)
+    assert.equal(env.userdefaults.get("HideProtectionIcon.visible"), undefined)
+    assert.deepEqual(hidden(env), [])
+    assert.equal((await env._spoon.status()).restorePending, true)
     env.hs.task.runAsync = orig
     await env._spoon.show()
     assert.equal(env.userdefaults.get("HideProtectionIcon.applied"), undefined)
     assert.equal(env.userdefaults.get("HideProtectionIcon.trackedItem"), undefined)
+    assert.equal((await env._spoon.status()).restorePending, false)
+})
+
+test("manual hide records a client before the helper can commit and fail", async () => {
+    const env = makeHs()
+    const spoon = require("../init.js")
+    const backup = "HideProtectionIcon.hiddenActivities"
+    const preexisting = "com.example.AlreadyHidden"
+    hidden(env).push(preexisting)
+    const original = env.hs.task.runAsync
+    env.hs.task.runAsync = async (path, args) => {
+        if (args[0] !== "hidden-add") return original(path, args)
+        assert.deepEqual(env.userdefaults.get(backup), { ids: ["com.example.App"], initiallyMissing: false })
+        await original(path, args)
+        return { exitCode: 1, stderr: "interrupted after write" }
+    }
+
+    await spoon.hide()
+    assert.deepEqual(hidden(env), [preexisting, "com.example.App"])
+    assert.equal((await spoon.status()).applied, false)
+    assert.equal((await spoon.status()).restorePending, true)
+    await spoon.show()
+    assert.deepEqual(hidden(env), [preexisting])
+    assert.equal((await spoon.status()).restorePending, false)
+})
+
+test("show keeps the backup when a successful helper exit does not persist the removal", async () => {
+    const env = makeHs()
+    const spoon = require("../init.js")
+    await spoon.hide()
+    const original = env.hs.task.runAsync
+    env.hs.task.runAsync = async (path, args) => {
+        if (args[0] === "hidden-remove") return { exitCode: 0, stdout: "" }
+        return original(path, args)
+    }
+    await assert.rejects(spoon.show(), /Live Activity restore could not be verified/)
+    assert.equal((await spoon.status()).restorePending, true)
+    env.hs.task.runAsync = original
+    await spoon.show()
+    assert.deepEqual(hidden(env), [])
+    assert.equal((await spoon.status()).restorePending, false)
+})
+
+test("show removes a previously absent preference only when it is empty", async () => {
+    const env = makeHs()
+    const spoon = require("../init.js")
+    env.defaultsStore.delete(HIDDEN_STORE_KEY)
+    await spoon.hide()
+    await spoon.show()
+    assert.equal(env.defaultsStore.has(HIDDEN_STORE_KEY), false)
+
+    await spoon.hide()
+    hidden(env).push("com.example.AddedLater")
+    await spoon.show()
+    assert.deepEqual(hidden(env), ["com.example.AddedLater"])
+})
+
+test("show verifies a legacy Control Center backup", async () => {
+    const env = makeHs()
+    const spoon = require("../init.js")
+    await spoon.hide()
+    env.userdefaults.set("HideProtectionIcon.trackedItem", {
+        existed: true,
+        pairs: [[{ bundle: { _0: AGENT_ID } }, { isAllowed: true, tag: "legacy" }]]
+    })
+    await spoon.show()
+    const entries = spoon._test.parseBinaryPlist(
+        spoon._test.parseBinaryPlist(env.files.get(CC_PLIST)).trackedApplications)
+    assert.deepEqual(entries[3], { isAllowed: true, tag: "legacy" })
+})
+
+test("queued show stops monitoring and drains pending apply work", async () => {
+    const env = makeHs()
+    const spoon = require("../init.js")
+    await Promise.all([spoon.start(), spoon.show()])
+    env.appHandlers.get("didLaunch")({ bundleID: "com.example.Other" })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.deepEqual(hidden(env), [])
+    assert.equal((await spoon.status()).restorePending, false)
 })
 
 test("trackedWithAllowed updates every duplicate pair", () => {
@@ -303,6 +379,13 @@ test("codec round-trips dict/array/string/bool/int/real/data", () => {
     assert.deepEqual([...parsed.blob], [1, 2, 3])
     assert.deepEqual(parsed.list, value.list)
     assert.deepEqual(parsed.nested, value.nested)
+})
+
+test("codec reads the standard binary-plist boolean markers", () => {
+    const { parseBinaryPlist } = require("../init.js")._test
+    // [false, true] serialized by Python's plistlib.
+    const bytes = Buffer.from("YnBsaXN0MDCiAQIICQgLDAAAAAAAAAEBAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAN", "base64")
+    assert.deepEqual(parseBinaryPlist(bytes), [false, true])
 })
 
 test("codec parse throws on an unsupported marker", () => {

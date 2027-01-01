@@ -34,6 +34,9 @@ extern const CFAllocatorRef kCFAllocatorDefault;
 extern const CFBooleanRef kCFBooleanTrue;
 extern const CFBooleanRef kCFBooleanFalse;
 extern const CFStringRef kCFPropertyListBinaryFormat;
+extern const int kCFTypeDictionaryKeyCallBacks;
+extern const int kCFTypeDictionaryValueCallBacks;
+extern const int kCFTypeArrayCallBacks;
 enum { kCFStringEncodingUTF8 = 0x80000400 };
 
 CFTypeID CFGetTypeID(CFTypeRef anObject);
@@ -47,6 +50,7 @@ CFDataRef CFDataCreate(CFAllocatorRef alloc, const unsigned char *bytes, CFIndex
 
 extern const CFStringRef kCFPreferencesCurrentUser;
 extern const CFStringRef kCFPreferencesCurrentHost;
+extern const CFStringRef kCFPreferencesAnyHost;
 
 CFArrayRef CFPreferencesCopyValue(CFStringRef key, CFStringRef applicationID, CFStringRef userName, CFStringRef hostName);
 void CFPreferencesSetValue(CFStringRef key, CFPropertyListRef value, CFStringRef applicationID, CFStringRef userName, CFStringRef hostName);
@@ -56,13 +60,13 @@ CFPropertyListRef CFPropertyListCreateWithData(CFAllocatorRef alloc, CFDataRef d
 CFDataRef CFPropertyListCreateData(CFAllocatorRef alloc, CFPropertyListRef propertyList, CFPropertyListFormat format, CFOptionFlags options, CFErrorRef *error);
 
 CFTypeRef CFDictionaryGetValue(CFDictionaryRef theDict, CFTypeRef key);
-CFMutableDictionaryRef CFDictionaryCreateMutable(CFAllocatorRef alloc, CFIndex capacity, void *keyCallBacks, void *valueCallBacks);
+CFMutableDictionaryRef CFDictionaryCreateMutable(CFAllocatorRef alloc, CFIndex capacity, const void *keyCallBacks, const void *valueCallBacks);
 CFMutableDictionaryRef CFDictionaryCreateMutableCopy(CFAllocatorRef alloc, CFIndex capacity, CFDictionaryRef theDict);
 void CFDictionarySetValue(CFMutableDictionaryRef theDict, CFTypeRef key, CFTypeRef value);
 
 CFIndex CFArrayGetCount(CFArrayRef theArray);
 CFTypeRef CFArrayGetValueAtIndex(CFArrayRef theArray, CFIndex idx);
-CFMutableArrayRef CFArrayCreateMutable(CFAllocatorRef alloc, CFIndex capacity, void *callbacks);
+CFMutableArrayRef CFArrayCreateMutable(CFAllocatorRef alloc, CFIndex capacity, const void *callbacks);
 CFMutableArrayRef CFArrayCreateMutableCopy(CFAllocatorRef alloc, CFIndex capacity, CFArrayRef theArray);
 void CFArrayAppendValue(CFMutableArrayRef theArray, CFTypeRef value);
 

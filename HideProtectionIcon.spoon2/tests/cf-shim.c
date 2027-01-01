@@ -3,6 +3,7 @@
    CFPreferences store that helper.c needs; the macOS build uses the real
    CoreFoundation. Not a general-purpose CF — just enough for the helper. */
 #include <CoreFoundation/CoreFoundation.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,6 +30,10 @@ const CFBooleanRef kCFBooleanFalse = (const CFBooleanRef)&cf_false_obj;
 const CFStringRef kCFPropertyListBinaryFormat = (const CFStringRef)0;
 const CFStringRef kCFPreferencesCurrentUser = (const CFStringRef)0;
 const CFStringRef kCFPreferencesCurrentHost = (const CFStringRef)0;
+const CFStringRef kCFPreferencesAnyHost = (const CFStringRef)0;
+const int kCFTypeDictionaryKeyCallBacks = 0;
+const int kCFTypeDictionaryValueCallBacks = 0;
+const int kCFTypeArrayCallBacks = 0;
 
 static CFObject *new_object(int type) {
     CFObject *o = (CFObject *)calloc(1, sizeof(CFObject));
@@ -127,34 +132,26 @@ static CFObject *parse_object_at(CFIndex offset) {
     int cursor = (int)offset;
     int marker = g_bytes[cursor++];
     int type = marker >> 4;
-    if (type == 0x0) {
+    if (marker == 0x08 || marker == 0x09) {
         CFObject *o = new_object(5);
-        o->u.bool_value = (marker == 0x0a);
+        o->u.bool_value = (marker == 0x09);
         return o;
     }
     if (type == 0x1) {
-        int n = (marker & 0x0f) + 1;
-        long long v = 0;
+        int exponent = marker & 0x0f;
+        if (exponent > 3) return NULL;
+        int n = 1 << exponent;
+        unsigned long long v = 0;
         for (int i = 0; i < n; i++) v = v * 256 + g_bytes[cursor++];
-        if (g_bytes[cursor - n] >= 0x80) v -= (1LL << (8 * n));
         CFObject *o = new_object(6);
-        o->u.int_value = v;
+        o->u.int_value = (long long)v;
         return o;
     }
-    if (type == 0x3) {
-        int n = (marker & 0x0f) + 1;
-        double v = 0;
-        if (n == 8) {
-            unsigned long long bits = 0;
-            for (int i = 0; i < 8; i++) bits = bits * 256 + g_bytes[cursor++];
-            memcpy(&v, &bits, sizeof(v));
-        } else if (n == 4) {
-            unsigned int bits = 0;
-            for (int i = 0; i < 4; i++) bits = bits * 256 + g_bytes[cursor++];
-            float fv; memcpy(&fv, &bits, sizeof(fv)); v = fv;
-        } else cursor += n;
+    if (marker == 0x33) {
+        unsigned long long bits = 0;
+        for (int i = 0; i < 8; i++) bits = bits * 256 + g_bytes[cursor++];
         CFObject *o = new_object(7);
-        o->u.real_value = v;
+        memcpy(&o->u.real_value, &bits, sizeof(o->u.real_value));
         return o;
     }
     if (type == 0x4) {
@@ -281,16 +278,18 @@ static CFIndex serialize_object(CFObject *obj, unsigned char **out) {
     CFIndex len = 0;
     if (obj->type == 5) {
         buf = enc_alloc(1);
-        buf[0] = obj->u.bool_value ? 0x0a : 0x09;
+        buf[0] = obj->u.bool_value ? 0x09 : 0x08;
         len = 1;
     } else if (obj->type == 6) {
-        int n = 1;
-        while (obj->u.int_value >= (1LL << (8 * n)) || obj->u.int_value < -(1LL << (8 * n - 1))) n++;
-        if (n > 8) n = 8;
+        int exponent = 0;
+        if (obj->u.int_value < 0 || obj->u.int_value > 0xffffffffLL) exponent = 3;
+        else if (obj->u.int_value > 0xffff) exponent = 2;
+        else if (obj->u.int_value > 0xff) exponent = 1;
+        int n = 1 << exponent;
         buf = enc_alloc(1 + n);
-        buf[0] = (unsigned char)(0x10 | (n - 1));
+        buf[0] = (unsigned char)(0x10 | exponent);
         unsigned long long v = (unsigned long long)obj->u.int_value;
-        for (int i = n - 1; i >= 0; i--) buf[1 + i] = (unsigned char)((v >> (8 * i)) & 0xff);
+        write_be(buf + 1, v, n);
         len = 1 + n;
     } else if (obj->type == 7) {
         unsigned long long bits;
@@ -380,7 +379,7 @@ CFDataRef CFPropertyListCreateData(CFAllocatorRef alloc, CFPropertyListRef prope
     return CFDataCreate(kCFAllocatorDefault, out, total);
 }
 
-CFMutableDictionaryRef CFDictionaryCreateMutable(CFAllocatorRef alloc, CFIndex capacity, void *keyCallBacks, void *valueCallBacks) {
+CFMutableDictionaryRef CFDictionaryCreateMutable(CFAllocatorRef alloc, CFIndex capacity, const void *keyCallBacks, const void *valueCallBacks) {
     (void)alloc; (void)keyCallBacks; (void)valueCallBacks; (void)capacity;
     CFObject *o = new_object(2);
     o->u.dict.keys = (CFTypeRef *)calloc(1, sizeof(CFTypeRef));
@@ -419,7 +418,7 @@ void CFDictionarySetValue(CFMutableDictionaryRef theDict, CFTypeRef key, CFTypeR
     d->u.dict.count++;
 }
 
-CFMutableArrayRef CFArrayCreateMutable(CFAllocatorRef alloc, CFIndex capacity, void *callbacks) {
+CFMutableArrayRef CFArrayCreateMutable(CFAllocatorRef alloc, CFIndex capacity, const void *callbacks) {
     (void)alloc; (void)capacity; (void)callbacks;
     CFObject *o = new_object(3);
     o->u.array.items = (CFTypeRef *)calloc(1, sizeof(CFTypeRef));
@@ -444,12 +443,28 @@ void CFArrayAppendValue(CFMutableArrayRef theArray, CFTypeRef value) {
 }
 
 static CFTypeRef g_pref_store = NULL;
+static int g_pref_loaded = 0;
 CFArrayRef CFPreferencesCopyValue(CFStringRef key, CFStringRef applicationID, CFStringRef userName, CFStringRef hostName) {
     (void)key; (void)applicationID; (void)userName; (void)hostName;
+    if (!g_pref_loaded) {
+        g_pref_loaded = 1;
+        const char *path = getenv("HPI_TEST_PREFERENCES");
+        FILE *file = path ? fopen(path, "rb") : NULL;
+        if (file) {
+            unsigned char bytes[4096];
+            size_t count = fread(bytes, 1, sizeof(bytes), file);
+            fclose(file);
+            if (count > 0) {
+                CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, (CFIndex)count);
+                g_pref_store = CFPropertyListCreateWithData(kCFAllocatorDefault, data, 0, NULL, NULL);
+            }
+        }
+    }
     return (CFArrayRef)g_pref_store;
 }
 void CFPreferencesSetValue(CFStringRef key, CFPropertyListRef value, CFStringRef applicationID, CFStringRef userName, CFStringRef hostName) {
     (void)key; (void)applicationID; (void)userName; (void)hostName;
+    g_pref_loaded = 1;
     g_pref_store = (CFTypeRef)value;
 }
 Boolean CFPreferencesSynchronize(CFStringRef applicationID, CFStringRef userName, CFStringRef hostName) {
