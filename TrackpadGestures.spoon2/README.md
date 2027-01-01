@@ -78,6 +78,7 @@ hs.spoons.use("TrackpadGestures", {
 | `consumeClick` | `true` | Suppress the three-finger click and drag while the click gesture is enabled. Set to `false` to pass them through to the app. |
 | `restartOnWake` | `true` | Restart the gesture helper one second after system wake. Set to `false` to disable. |
 | `commandScroll` | `true` | Enable Command + two-finger swipes. |
+| `middleClick` | `false` | Turn a three-finger tap or physical click into a middle click. |
 | `consumeScroll` | `true` | Suppress scrolling during any enabled three-finger gesture, including the remaining phase and momentum events of a suppressed horizontal scroll. |
 | `swipeSeconds` | `0.65` | Time to cross the movement threshold after a swipe begins. |
 | `clickSwipeSeconds` | `0.65` | Time to cross the movement threshold after a physical click. |
@@ -93,3 +94,21 @@ and Input Monitoring in System Settings.
 
 Safari uses **Window → Show Previous Tab** and **Window → Show Next Tab**
 directly. The configurable menu title lists apply to other apps.
+
+### Three-finger middle click
+
+Add `middleClick: true` to the Spoon's `config` and rebuild the helper.
+Place the pointer over a link, then tap with three fingers or click and lift all
+three fingers. The helper sends a native middle click, which browsers typically
+use to open links in a background tab. Other apps use their own middle-click behavior.
+
+A tap must finish within 300 ms with little finger movement. A physical click
+waits until the button is released and all three fingers lift, so you can still
+swipe up to close a tab after releasing the button. If you have enabled the
+click-swipe binding and set `consumeClick: false`, only the tap produces a middle
+click and physical clicks continue to pass through.
+
+The middle-button event posting code was adapted from
+[MiddleClick's TouchHandler.swift](https://github.com/artginzburg/MiddleClick/blob/main/MiddleClick/TouchHandler.swift)
+by artginzburg and contributors, licensed under
+[GPL-3.0](https://github.com/artginzburg/MiddleClick/blob/main/LICENSE).

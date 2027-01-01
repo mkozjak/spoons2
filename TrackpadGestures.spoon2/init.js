@@ -61,6 +61,7 @@ const spoon = {
     restartOnWake: true,
     consumeScroll: true,
     commandScroll: true,
+    middleClick: false,
     swipeSeconds: 0.65,
     clickSwipeSeconds: 0.65,
     minimumDistance: 0.1,
@@ -83,7 +84,7 @@ const spoon = {
             }
             bindings.set(gesture, action)
         }
-        if (!bindings.size && !spoon.commandScroll) return
+        if (!bindings.size && !spoon.commandScroll && !spoon.middleClick) return
 
         const args = [
             Number(bindings.has("swipeUp")),
@@ -102,7 +103,10 @@ const spoon = {
 
         const repeatLeft = bindings.get("swipeLeft") === actions.nextTab
         const repeatRight = bindings.get("swipeRight") === actions.previousTab
-        if (repeatLeft || repeatRight) args.push(String(Number(repeatLeft)), String(Number(repeatRight)))
+        if (repeatLeft || repeatRight || spoon.middleClick) {
+            args.push(String(Number(repeatLeft)), String(Number(repeatRight)))
+        }
+        if (spoon.middleClick) args.push("1")
 
         let pending = ""
         const task = hs.task.create(spoon.helperPath, args, (code, reason, error) => {

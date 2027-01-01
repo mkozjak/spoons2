@@ -38,6 +38,13 @@ typedef enum { Idle, Swipe, ClickSwipe, CommandSwipe, Finished } GestureState;
 static GestureState state;
 static double startedAt, strokeSeconds;
 static bool swallowClick;
+static bool middleClickEnabled;
+typedef enum { NoMiddleClick, TapCandidate, ClickCandidate, ClickAwaitingMouseUp } MiddleClickState;
+static MiddleClickState middleClick;
+static double touchStartedAt;
+static int middleIDs[3];
+static TrackpadPoint middlePositions[3];
+static CGPoint middleLocation;
 static bool repeatHorizontal, repeatArmed;
 static double repeatSince;
 static TrackpadPoint repeatPositions[3];
@@ -113,6 +120,58 @@ static void postCommandArrow(CGKeyCode key) {
     if (up) CFRelease(up);
 }
 
+// Adapted from MiddleClick's TouchHandler.swift (artginzburg/MiddleClick, GPL-3.0).
+// The port shares this helper's contact stream and defers physical clicks for swipe arbitration.
+static void postMiddleClick(CGPoint location) {
+    CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseDown, location, kCGMouseButtonCenter);
+    CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseUp, location, kCGMouseButtonCenter);
+    if (down && up) {
+        CGEventPost(kCGHIDEventTap, down);
+        CGEventPost(kCGHIDEventTap, up);
+    }
+    if (down) CFRelease(down);
+    if (up) CFRelease(up);
+}
+
+static bool updateMiddleClick(int previousCount, int active, const int *frameIDs,
+                              const TrackpadPoint *framePositions, double now) {
+    if (!previousCount && active) {
+        touchStartedAt = now;
+        middleClick = NoMiddleClick;
+    }
+    if (active == 3 && previousCount < 3 && state == Idle) {
+        middleClick = TapCandidate;
+        memcpy(middleIDs, frameIDs, sizeof middleIDs);
+        memcpy(middlePositions, framePositions, sizeof middlePositions);
+    }
+    if (active > 3 || (middleClick == TapCandidate && now - touchStartedAt > 0.3)) {
+        middleClick = NoMiddleClick;
+    }
+    if (middleClick != TapCandidate && middleClick != ClickCandidate) return false;
+
+    // Reject motion even if the fingers later return to their starting positions.
+    for (int i = 0; i < active; ++i) {
+        int j = 0;
+        while (j < 3 && frameIDs[i] != middleIDs[j]) ++j;
+        if (j == 3 ||
+            fabsf(framePositions[i].x - middlePositions[j].x) +
+            fabsf(framePositions[i].y - middlePositions[j].y) >= fmin(0.05 / 3, minimumDistance / 2)) {
+            middleClick = NoMiddleClick;
+            return false;
+        }
+    }
+    if (active) return false;
+    bool tapGesture = middleClick == TapCandidate;
+    middleClick = !tapGesture && swallowClick ? ClickAwaitingMouseUp : NoMiddleClick;
+    if (tapGesture) {
+        CGEventRef pointer = CGEventCreate(NULL);
+        if (!pointer) return false;
+        middleLocation = CGEventGetLocation(pointer);
+        CFRelease(pointer);
+    }
+    return middleClick != ClickAwaitingMouseUp;
+}
+
 static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
                    double timestamp, int frame) {
     (void)timestamp;
@@ -138,6 +197,7 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
         pthread_mutex_unlock(&lock);
         return 0;
     }
+    int previousCount = device == touchDevice ? fingerCount : 0;
     if (device != touchDevice || active != fingerCount) {
         state = device == touchDevice && (active == 2 || active == 3) && active < fingerCount ? Finished : Idle;
         suppressStrokeScroll = false;
@@ -147,6 +207,9 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
     lastFrame = now;
     fingerCount = active;
 
+    bool postMiddle = middleClickEnabled &&
+        updateMiddleClick(previousCount, active, frameIDs, framePositions, now);
+    CGPoint clickLocation = middleLocation;
     const char *eventName = NULL;
     if (active > 3) state = Finished;
     CGKeyCode arrow = 0;
@@ -214,6 +277,7 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
         else if (left) eventName = "swipeLeft";
         else if (right) eventName = "swipeRight";
         if (eventName || arrow) {
+            middleClick = NoMiddleClick;
             state = Finished;
             repeatHorizontal = (left && repeatLeftEnabled) || (right && repeatRightEnabled);
             if (repeatHorizontal) {
@@ -224,6 +288,7 @@ static int onFrame(TrackpadDevice device, TrackpadContact *contacts, int count,
     }
     pthread_mutex_unlock(&lock);
 
+    if (postMiddle) postMiddleClick(clickLocation);
     if (arrow) postCommandArrow(arrow);
     if (eventName) {
         puts(eventName);
@@ -241,6 +306,7 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
         state = Finished;
         swallowClick = false;
         repeatHorizontal = false;
+        middleClick = NoMiddleClick;
         suppressStrokeScroll = false;
         suppressScrollSequence = false;
         pthread_mutex_unlock(&lock);
@@ -278,7 +344,14 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
         repeatHorizontal = false;
         double now = nowSeconds();
         bool candidate = fingerCount == 3 && now - lastFrame < clickFreshness && state != Finished;
-        swallowClick = candidate && clickSwipeEnabled && consumeClick;
+        bool middlePress = middleClickEnabled && candidate && (!clickSwipeEnabled || consumeClick);
+        middleClick = middlePress ? ClickCandidate : NoMiddleClick;
+        if (middlePress) {
+            middleLocation = CGEventGetLocation(event);
+            memcpy(middleIDs, ids, sizeof middleIDs);
+            memcpy(middlePositions, positions, sizeof middlePositions);
+        }
+        swallowClick = middlePress || (candidate && clickSwipeEnabled && consumeClick);
         if (candidate) {
             if (clickSwipeEnabled) beginGesture(ClickSwipe, now);
             else {
@@ -287,12 +360,17 @@ static CGEventRef onMouseEvent(CGEventTapProxy proxy, CGEventType type,
             }
         }
     }
+    if (type == kCGEventLeftMouseDragged) middleClick = NoMiddleClick;
+    bool postMiddle = type == kCGEventLeftMouseUp && middleClick == ClickAwaitingMouseUp;
+    CGPoint clickLocation = middleLocation;
+    if (postMiddle) middleClick = NoMiddleClick;
     bool swallow = swallowClick;
     if (type == kCGEventLeftMouseUp) {
         swallowClick = false;
     }
     pthread_mutex_unlock(&lock);
 
+    if (postMiddle) postMiddleClick(clickLocation);
     return swallow ? NULL : event;
 }
 
@@ -308,7 +386,7 @@ static double readPositive(const char *arg) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 13 && argc != 15) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
+    if (argc != 13 && argc != 15 && argc != 16) return fail("Build and launch this helper through TrackpadGestures.spoon2.");
     swipeUpEnabled = strcmp(argv[1], "1") == 0;
     clickSwipeEnabled = strcmp(argv[2], "1") == 0;
     consumeClick = strcmp(argv[3], "1") == 0;
@@ -321,8 +399,9 @@ int main(int argc, char **argv) {
     swipeLeftEnabled = strcmp(argv[10], "1") == 0;
     swipeRightEnabled = strcmp(argv[11], "1") == 0;
     commandScrollEnabled = strcmp(argv[12], "1") == 0;
-    repeatLeftEnabled = swipeLeftEnabled && argc == 15 && strcmp(argv[13], "1") == 0;
-    repeatRightEnabled = swipeRightEnabled && argc == 15 && strcmp(argv[14], "1") == 0;
+    repeatLeftEnabled = swipeLeftEnabled && argc >= 15 && strcmp(argv[13], "1") == 0;
+    repeatRightEnabled = swipeRightEnabled && argc >= 15 && strcmp(argv[14], "1") == 0;
+    middleClickEnabled = argc == 16 && strcmp(argv[15], "1") == 0;
     swipeEnabled = swipeUpEnabled || swipeLeftEnabled || swipeRightEnabled;
     if (!swipeSeconds || !clickSwipeSeconds || !minimumDistance || minimumDistance > 1 ||
         !verticalRatio || !clickFreshness) return fail("Invalid gesture thresholds.");
