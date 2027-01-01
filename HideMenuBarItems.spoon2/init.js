@@ -125,9 +125,9 @@ const spoon = {
     restoreOnStop: true,
 
     bindings: {
-        toggle: { pressed: () => spoon.toggle().catch(report), message: "Toggle Protection Override icon" },
-        hide: { pressed: () => spoon.hide().catch(report), message: "Hide Protection Override icon" },
-        show: { pressed: () => spoon.show().catch(report), message: "Show Protection Override icon" }
+        toggle: { pressed: () => spoon.toggle().catch(report), message: "Toggle menu bar item hiding" },
+        hide: { pressed: () => spoon.hide().catch(report), message: "Hide configured menu bar items" },
+        show: { pressed: () => spoon.show().catch(report), message: "Restore menu bar items" }
     },
     defaultHotkeys: {
         toggle: [["cmd", "alt"], "p"],

@@ -191,7 +191,11 @@ EXAMPLES:
             }
             "restore-exclusions" => Ok(Command::RestoreExclusions { targets: rest.to_vec() }),
             "uninstall" => Ok(Command::Uninstall {
-                keep_hidden: rest.iter().filter(|arg| arg.as_str() != "--items-only").cloned().collect(),
+                keep_hidden: rest
+                    .iter()
+                    .filter(|arg| arg.as_str() != "--items-only")
+                    .cloned()
+                    .collect(),
                 items_only: rest.iter().any(|arg| arg == "--items-only"),
             }),
             "--_verify-hidden" => {
@@ -618,7 +622,7 @@ EXAMPLES:
                     || (!items_only && (!bridge::live_activity_api_available()
                         || !bridge::is_universalaccess_writable()))
                 {
-                    eprintln!("error: restoration requires both preference grants; run nolive grant and retry");
+                    eprintln!("error: required preference access is unavailable; run nolive grant and retry");
                     return 1;
                 }
 
