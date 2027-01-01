@@ -4,7 +4,6 @@
 | --- | --- |
 | Command + two-finger swipe up | Send ⌘↓ to jump to the bottom in apps that support it. |
 | Command + two-finger swipe down | Send ⌘↑ to jump to the top in apps that support it. |
-| Triple-click a web link | Open the link in a new Safari tab. |
 | Tap or click a web link with three fingers | Open the link in a new Safari tab. |
 | Three-finger swipe right | Show the previous tab. |
 | Three-finger swipe left | Show the next tab. |
@@ -78,7 +77,7 @@ hs.spoons.use("TrackpadGestures", {
 | `helperPath` | `trackpad` inside the Spoon | Path to an executable built from this version's source. |
 | `consumeClick` | `true` | Suppress the three-finger click and drag while the click gesture is enabled. Set to `false` to pass them through to the app. |
 | `restartOnWake` | `true` | Restart the gesture helper one second after system wake. Set to `false` to disable. |
-| `tripleClickLinks` | `true` | Enable triple-clicking links. Ordinary clicks on recognized links wait for the macOS double-click interval. |
+| `tripleClickLinks` | `false` | Opt into opening links in a new Safari tab by triple-clicking. This delays ordinary clicks on recognized links by the macOS double-click interval and replays them at their original position. |
 | `threeFingerTapLinks` | `true` | Enable short three-finger taps and stationary three-finger clicks on web links. |
 | `commandScroll` | `true` | Enable Command + two-finger swipes. |
 | `consumeScroll` | `true` | Suppress scrolling during any enabled three-finger gesture, including the remaining phase and momentum events of a suppressed horizontal scroll. |

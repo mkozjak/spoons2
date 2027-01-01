@@ -90,7 +90,7 @@ const spoon = {
     restartOnWake: true,
     consumeScroll: true,
     commandScroll: true,
-    tripleClickLinks: true,
+    tripleClickLinks: false,
     threeFingerTapLinks: true,
     swipeSeconds: 0.65,
     clickSwipeSeconds: 0.65,
