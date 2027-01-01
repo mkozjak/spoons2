@@ -1,0 +1,6 @@
+{
+    "name": "HideMenuBarItems",
+    "author": "Mario Kozjak",
+    "version": "0.1.0",
+    "description": "Hide selected macOS menu bar items and the Protection Override indicator."
+}
