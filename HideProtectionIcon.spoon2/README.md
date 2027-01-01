@@ -22,7 +22,7 @@ toolchain, then run `make build` inside this Spoon. This builds and ad hoc signs
 the bundled NoLive.app from the versioned source.
 
 ```js
-await hs.spoons.use("HideProtectionIcon", {
+hs.spoons.use("HideProtectionIcon", {
     path: "/absolute/path/to/HideProtectionIcon.spoon2",
     start: false,
     config: {
@@ -30,11 +30,21 @@ await hs.spoons.use("HideProtectionIcon", {
         verbose: false,
         restoreOnStop: true
     }
-})
+}).then(() => console.log("HideProtectionIcon loaded"))
+  .catch(error => console.error(error.message))
+```
 
-const icon = hs.spoons.HideProtectionIcon
-await icon.grant() // Approve NoLive's scoped preference access prompts.
-await icon.hide()
+Once loaded, enter this in the Hammerspoon console and approve any scoped
+permission prompts:
+
+```js
+hs.spoons.HideProtectionIcon.grant().then(() => hs.spoons.HideProtectionIcon.status()).then(status => console.log(status)).catch(error => console.error(error.message))
+```
+
+With both access checks reporting `true`, enter:
+
+```js
+hs.spoons.HideProtectionIcon.hide().catch(error => console.error(error.message))
 ```
 
 Once both grants work, set `start: true` to launch the agent when the Spoon
