@@ -50,6 +50,15 @@ removing the spoon. The `restorePending` field from `status()` indicates
 that recovery records are still present. Stopping or shutting down also attempts restore
 when `restoreOnStop` is enabled. Rebuild the helper when updating.
 
+To inspect the current state from the Hammerspoon console, call the
+logging methods through `console` so they retain their native receiver.
+
+```js
+hs.spoons.HideProtectionIcon.status()
+    .then(status => console.log(status))
+    .catch(error => console.error(error.stack || error.message || String(error)))
+```
+
 ## Policy
 
 - **Default scope: `apps: null` (hide all).** Every client in

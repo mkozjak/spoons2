@@ -389,12 +389,12 @@ function enqueue(fn) {
 }
 
 function hasPendingRestore() {
-    return [BACKUP_ITEM, BACKUP_VISIBLE, BACKUP_ACTIVITIES].some(key => hs.userdefaults.get(key) !== undefined)
+    return [BACKUP_ITEM, BACKUP_VISIBLE, BACKUP_ACTIVITIES].some(key => hs.userdefaults.get(key) != null)
 }
 
 function readActivityBackup() {
     const saved = hs.userdefaults.get(BACKUP_ACTIVITIES)
-    if (saved === undefined) return null
+    if (saved == null) return null
     // Older versions saved the client IDs without recording key presence.
     const backup = Array.isArray(saved) ? { ids: saved, initiallyMissing: false } : saved
     if (typeof backup?.initiallyMissing !== "boolean" ||
@@ -437,7 +437,7 @@ async function applySymbol() {
     const entries = await readTrackedEntriesStrict()
     if (entries.length % 2 !== 0) throw new Error("trackedApplications has odd length; leaving it alone")
     if (flag === "true") {
-        if (hs.userdefaults.get(BACKUP_VISIBLE) === undefined) {
+        if (hs.userdefaults.get(BACKUP_VISIBLE) == null) {
             hs.userdefaults.set(BACKUP_VISIBLE, "1")
         }
         await writeVisibleFlag("false")
@@ -487,7 +487,7 @@ function snapshotBytes(snapshot) {
 }
 
 async function saveTrackedBackup() {
-    if (hs.userdefaults.get(BACKUP_ITEM) !== undefined) return
+    if (hs.userdefaults.get(BACKUP_ITEM) != null) return
     const snapshot = (await runHelper(["snapshot", controlCenterPlist(), AGENT_ID])).trim()
     snapshotBytes(snapshot)
     hs.userdefaults.set(BACKUP_ITEM, { snapshot })
@@ -495,7 +495,7 @@ async function saveTrackedBackup() {
 
 async function restoreTracked() {
     const backup = hs.userdefaults.get(BACKUP_ITEM)
-    if (backup === undefined) return
+    if (backup == null) return
     let bytes
     if (backup?.snapshot !== undefined) {
         bytes = snapshotBytes(backup.snapshot)
@@ -536,7 +536,7 @@ async function restoreTracked() {
 
 async function restoreVisible() {
     const backup = hs.userdefaults.get(BACKUP_VISIBLE)
-    if (backup === undefined) return
+    if (backup == null) return
     const values = new Map([["1", "true"], ["0", "false"], ["missing", "missing"]])
     if (!values.has(backup)) throw new Error("Invalid visibility backup")
     const value = values.get(backup)

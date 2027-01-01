@@ -268,6 +268,22 @@ test("failed tracked restore keeps its backup and restores the other preferences
     assert.equal((await env._spoon.status()).restorePending, false)
 })
 
+test("null user-defaults reads are treated as absent backups", async () => {
+    const env = makeHs()
+    env.hs.userdefaults.get = key => env.userdefaults.get(key) ?? null
+    const spoon = require("../init.js")
+
+    assert.equal((await spoon.status()).restorePending, false)
+    await spoon.show()
+    await spoon.hide()
+    assert.equal((await spoon.status()).applied, true)
+    assert.equal((await spoon.status()).restorePending, true)
+    assert.ok(env.userdefaults.has("HideProtectionIcon.trackedItem"))
+    await spoon.show()
+    assert.equal((await spoon.status()).restorePending, false)
+    assert.deepEqual(hidden(env), [])
+})
+
 test("manual hide records a client before the helper can commit and fail", async () => {
     const env = makeHs()
     const spoon = require("../init.js")
