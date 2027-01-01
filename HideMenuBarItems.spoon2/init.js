@@ -58,16 +58,21 @@ function daemonFlags() {
 async function start() {
     const path = spoon.noLivePath
     const flags = daemonFlags()
-    const owner = hs.userdefaults.get(OWNERSHIP)
-    if (owner && (owner.path !== path || JSON.stringify(owner.flags) !== JSON.stringify(flags))) {
-        throw new Error("Run show() before changing NoLive's path or daemon options")
+    let owner = hs.userdefaults.get(OWNERSHIP)
+    if (owner && owner.path !== path) {
+        throw new Error("Run show() before changing NoLive's path")
     }
 
-    const state = await readStatus(path)
+    let state = await readStatus(path)
     if (!owner && (state.launchagent_installed || state.launchagent_running)) {
         throw new Error("A separately managed NoLive LaunchAgent exists. Uninstall it before starting the Spoon.")
     }
     checkPermissions(state)
+    if (owner && JSON.stringify(owner.flags) !== JSON.stringify(flags)) {
+        await stop(true)
+        owner = null
+        state = await readStatus(path)
+    }
     if (owner && state.launchagent_installed && state.launchagent_running) return
 
     // Install can leave a LaunchAgent on disk even when bootstrap fails.

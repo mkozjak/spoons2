@@ -42,8 +42,10 @@ hs.spoons.HideMenuBarItems.hide().catch(error => console.error(error.message))
 Once both grants work, set `start: true` to launch the agent when the Spoon
 loads. `noLivePath` defaults to the bundled executable. If overriding it, use a
 build of this Spoon's vendored NoLive so `show()` has verified restore behavior.
-Run `show()` before moving the executable, changing daemon options, or
-removing the Spoon.
+Changes to `exclude` and `verbose` take effect on the next `start()` or
+`hide()`. The Spoon restores the previous configuration before restarting
+NoLive. With `start: true`, reloading Hammerspoon applies the changes.
+Run `show()` before moving the executable or removing the Spoon.
 
 Both `start()` and `hide()` start monitoring all Protection Override clients.
 NoLive's `exclude` setting adds menu bar icons to hide. It has no per-client

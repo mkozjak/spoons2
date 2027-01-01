@@ -137,3 +137,23 @@ test("restores an agent from before the Spoon folder rename", async () => {
     assert.deepEqual(commands.at(-1), [spoon.noLivePath, "uninstall", "com.example.preexisting"])
     assert.equal(defaults.has(key), false)
 })
+
+test("removing an exclusion restores the previous configuration before reinstalling", async () => {
+    const { spoon, commands, errors, defaults } = fixture()
+    spoon.exclude = ["com.docker.docker"]
+    await spoon.start()
+
+    spoon.exclude = []
+    errors.set("uninstall", "restore failed")
+    await assert.rejects(spoon.start(), /restore failed/)
+    assert.deepEqual(defaults.get(key).flags, ["--exclude", "com.docker.docker"])
+
+    errors.delete("uninstall")
+    await spoon.start()
+    assert.deepEqual(commands.slice(-3).map(command => command.slice(1)), [
+        ["uninstall"],
+        ["status", "--json"],
+        ["install"]
+    ])
+    assert.deepEqual(defaults.get(key).flags, [])
+})
