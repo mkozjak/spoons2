@@ -95,6 +95,11 @@ implementation steps or code were extracted.
 
 Automatic suppression will **not** be implemented.
 
+> **Superseded 2026-12-31:** automatic suppression *was* implemented as
+> the `HideProtectionIcon` spoon (see
+> `docs/hide-protection-icon-hardening-plan.md`), accepting the concealment
+> trade-off above. The decision below is retained as the original record.
+
 The indicator exists to make an app's use of System & App Protection
 Override (formerly Accessibility) visible. Automatically removing it —
 including for Hammerspoon itself — would conceal an active system
