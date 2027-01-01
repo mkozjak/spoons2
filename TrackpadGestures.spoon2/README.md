@@ -84,7 +84,7 @@ hs.spoons.use("TrackpadGestures", {
 | `consumeScroll` | `true` | Suppress scrolling during any enabled three-finger gesture, including the remaining phase and momentum events of a suppressed horizontal scroll. |
 | `swipeSeconds` | `0.65` | Time to cross the movement threshold after a swipe begins. |
 | `clickSwipeSeconds` | `0.65` | Time to cross the movement threshold after a physical click. |
-| `minimumDistance` | `0.12` | Minimum displacement per finger as a fraction of trackpad width or height. |
+| `minimumDistance` | `0.1` | Minimum displacement per finger as a fraction of trackpad width or height. |
 | `verticalRatio` | `1.5` | Minimum ratio of movement along the swipe axis to sideways drift per finger. The name is retained for existing configs. |
 | `clickFreshness` | `0.10` | Maximum age in seconds of the contact frame at the click. |
 

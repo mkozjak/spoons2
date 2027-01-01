@@ -94,7 +94,7 @@ const spoon = {
     threeFingerTapLinks: true,
     swipeSeconds: 0.65,
     clickSwipeSeconds: 0.65,
-    minimumDistance: 0.12,
+    minimumDistance: 0.1,
     verticalRatio: 1.5,
     clickFreshness: 0.10,
     actions,
