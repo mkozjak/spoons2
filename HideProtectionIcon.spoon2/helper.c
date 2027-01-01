@@ -288,11 +288,13 @@ static int do_remove(const char *path, const char *bundle) {
     return save_entries(path, top, out);
 }
 
+static int sync_hidden(CFStringRef domain, const char *phase) {
+    if (CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)) return 0;
+    fprintf(stderr, "Could not synchronize current-host hidden-client preferences %s\n", phase);
+    return 1;
+}
+
 static int read_hidden(CFStringRef domain, CFStringRef key, CFArrayRef *clients) {
-    if (!CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)) {
-        fputs("Could not synchronize current-host hidden-client preferences\n", stderr);
-        return 1;
-    }
     CFPropertyListRef value = CFPreferencesCopyValue(key, domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
     if (value) {
         if (CFGetTypeID(value) != CFArrayGetTypeID()) {
@@ -338,7 +340,7 @@ static int do_hidden(const char *domain, enum hidden_operation operation, const 
     CFStringRef domainStr = make_string(domain);
     CFStringRef keyStr = make_string("APIUsageLiveActivityHiddenClients");
     CFArrayRef current;
-    if (read_hidden(domainStr, keyStr, &current)) return 1;
+    if (sync_hidden(domainStr, "before reading") || read_hidden(domainStr, keyStr, &current)) return 1;
     if (operation == HIDDEN_READ) {
         if (!current) return puts("null") == EOF;
         putchar('[');
@@ -352,7 +354,7 @@ static int do_hidden(const char *domain, enum hidden_operation operation, const 
     if (operation == HIDDEN_CLEAR_EMPTY) {
         if (!current || CFArrayGetCount(current) != 0) return 0;
         CFPreferencesSetValue(keyStr, NULL, domainStr, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
-        return !CFPreferencesSynchronize(domainStr, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+        return sync_hidden(domainStr, "after clearing the empty list");
     }
     CFStringRef client = make_string(client_id);
     if (!client) return 1;
@@ -377,7 +379,7 @@ static int do_hidden(const char *domain, enum hidden_operation operation, const 
     }
     CFPreferencesSetValue(keyStr, updated, domainStr, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
     CFArrayRef now;
-    if (read_hidden(domainStr, keyStr, &now)) return 1;
+    if (sync_hidden(domainStr, "after writing") || read_hidden(domainStr, keyStr, &now)) return 1;
     if (!now || !arrays_equal(now, updated)) {
         fputs("Hidden-client preference did not match after writing\n", stderr);
         return 1;
