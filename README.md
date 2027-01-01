@@ -6,7 +6,7 @@ Small add-ons that make everyday Mac actions quicker.
 
 | Spoon | What it does |
 | --- | --- |
-| [TrackpadGestures](TrackpadGestures.spoon2/README.md) | Switch tabs, cycle windows, and close tabs with customizable gestures. |
+| [TrackpadGestures](TrackpadGestures.spoon2/README.md) | Repeat tab switches without lifting your fingers, cycle windows, close tabs, jump to the top or bottom, and optionally send middle clicks. |
 | [AppShortcuts](AppShortcuts.spoon2/README.md) | System-wide Option + H/L word movement, Option + J/K vertical arrows, and Terminal tab reordering. |
 
 Each Spoon lives in a top-level `<Name>.spoon2` directory. Open its README for setup and configuration.

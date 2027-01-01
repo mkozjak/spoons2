@@ -9,8 +9,8 @@
 | Three-finger swipe up | Cycle through the frontmost app's visible, standard, non-minimized windows. The cycle follows window ID order and wraps at the end. |
 | Three-finger click and swipe up | Invoke the frontmost app's enabled **Close Tab** menu item. You can release the click before swiping while keeping all three fingers on the trackpad. |
 
-With the default tab bindings, pause briefly after a horizontal swipe, then swipe
-left or right again with the same three fingers still touching. Lift your fingers
+With the default tab bindings, pause for about 150 ms after a horizontal swipe,
+then swipe left or right again with the same three fingers still touching. Lift your fingers
 between window-cycling swipes. macOS can also handle a plain three-finger swipe. If Mission
 Control opens during the gesture, change its gesture in System Settings →
 Trackpad → More Gestures.
@@ -97,10 +97,15 @@ directly. The configurable menu title lists apply to other apps.
 
 ### Three-finger middle click
 
-Add `middleClick: true` to the Spoon's `config` and rebuild the helper.
-Place the pointer over a link, then tap with three fingers or click and lift all
-three fingers. The helper sends a native middle click, which browsers typically
-use to open links in a background tab. Other apps use their own middle-click behavior.
+Add `middleClick: true` to the Spoon's `config` and reload Hammerspoon.
+Tap with three fingers, or physically click and lift all three fingers, to send
+a native middle click at the pointer. The app decides what a middle click does.
+
+| Action | How to use it |
+| --- | --- |
+| Close a tab | Middle-click the tab in the tab bar of an app that supports it. |
+| Open a link in a background tab | Middle-click the link in a browser that supports it. |
+| Paste selected text in macOS Terminal | Select the text, then middle-click in Terminal to paste it at the prompt. |
 
 A tap must finish within 300 ms with little finger movement. A physical click
 waits until the button is released and all three fingers lift, so you can still
@@ -111,4 +116,4 @@ click and physical clicks continue to pass through.
 The middle-button event posting code was adapted from
 [MiddleClick's TouchHandler.swift](https://github.com/artginzburg/MiddleClick/blob/main/MiddleClick/TouchHandler.swift)
 by artginzburg and contributors, licensed under
-[GPL-3.0](https://github.com/artginzburg/MiddleClick/blob/main/LICENSE).
+[GPL-3.0](LICENSE.MiddleClick).
