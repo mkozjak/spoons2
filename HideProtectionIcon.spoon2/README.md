@@ -65,9 +65,13 @@ hs.spoons.HideProtectionIcon.status()
   `DisplayInUseState` — including Hammerspoon itself — is hidden. Setting
   `apps` to a list scopes only the Live Activity half; the fallback
   symbol (`trackedApplications` / `VisibleCC`) is always global.
-- **Permissions:** JS has no TCC API, so the spoon uses the Hammerspoon
-  process's access to `~/Library/...`. Do not promise Full Disk Access is
-  unneeded until a native helper with per-file grants exists.
+- **Permissions:** The native helper uses the access macOS grants to
+  Hammerspoon. On macOS 27.3.1, a denied write to the current-host
+  `com.apple.universalaccess` preferences can appear as a synchronization
+  failure after `hidden-add` writes. The system log identifies it as
+  `deny(1) user-preference-write com.apple.universalaccess`. When policy
+  denies this access, `hide()` cannot complete. The spoon has no per-file
+  permission prompt.
 - **Auto-start gate:** keep `start: true` off until the Phase 5 runtime
   checklist passes on macOS 27.3+ / Hammerspoon 2; use the hotkeys or
   `spoon.hide()` until then.
